@@ -28,23 +28,6 @@ fn new_server(host: str) -> mcp.http.Server fails { mcp.Error, mcp.http.Error } 
     mcp.http.Server.new(move config, mcp.Catalog.new()?)?
 }
 
-priv fn dispatch(mut server: mcp.http.Server, req: http.Request) -> http.Response
-    needs { std.sys.Clock, std.sys.Random }
-{
-    // Blood's dual-era adapter also accepts stateless requests. Initialization
-    // omits this header, subsequent SDK requests carry the negotiated version.
-    if req.header("MCP-Protocol-Version") is .Some(version) {
-        if version != "2025-11-25" { return http.Response.empty(400) }
-    }
-    let outcome = server.handle_http(req) ?? return http.Response.empty(500)
-    let res = server.finish_http_response(move outcome.response)
-    // This synchronous bank has no server-initiated event stream.
-    if req.method() is .Get && res.status == 200 {
-        return http.Response.wrong_method("POST, DELETE")
-    }
-    res
-}
-
 layer Bank(storage: Storage, token: str, move server: mcp.http.Server): http.App
     needs { std.sys.Fs, std.sys.Random, std.sys.Clock }
 {
@@ -67,6 +50,18 @@ layer Bank(storage: Storage, token: str, move server: mcp.http.Server): http.App
             return http.Response.empty(401).with_header("WWW-Authenticate", "Bearer")
         }
         if !storage.writable() { return http.Response.empty(503) }
-        std.sync.Shared.with_mutex(sessions, { mut s => dispatch(mut s, req) })
+        // Initialization omits this header. Block the adapter's stateless protocol.
+        if req.header("MCP-Protocol-Version") is .Some(version) {
+            if version != "2025-11-25" { return http.Response.empty(400) }
+        }
+        std.sync.Shared.with_mutex(sessions, { mut server =>
+            let outcome = server.handle_http(req) ?? return http.Response.empty(500)
+            let res = server.finish_http_response(move outcome.response)
+            // This synchronous bank has no server-initiated event stream.
+            if req.method() is .Get && res.status == 200 {
+                return http.Response.wrong_method("POST, DELETE")
+            }
+            res
+        })
     }
 }

@@ -1,25 +1,10 @@
 namespace bloodbank
 
-fn credential() -> Option<str> needs { std.sys.Env } {
-    let token = std.sys.Env.var("BLOODBANK_TOKEN")?
-    if token.is_empty() { return .None }
-    for i in 0..token.len() {
-        if token.byte(i) <= ' ' || token.byte(i) >= 127 { return .None }
-    }
-    .Some(move token)
-}
-
-struct Listener {
-    host: str
-    addr: u32
-    port: u16
-}
-
-fn listener() -> Option<Listener> needs { std.sys.Env } {
+priv fn listener() -> Option<(str, u32, u16)> needs { std.sys.Env } {
     let host = std.text.ascii_lower_str(std.sys.Env.var("BLOODBANK_HOST")?)
     let url = std.url.parse("https://$host") ?? return .None
-    if url.host.is_empty() || host.contains("*") || !url.userinfo.is_empty()
-        || url.port is .Some(0) || url.text != "https://$host/" {
+    if host.contains("*") || !url.userinfo.is_empty() || url.port is .Some(0)
+        || url.text != "https://$host/" {
         return .None
     }
     let addr = match std.sys.Env.var("BLOODBANK_BIND") ?? "127.0.0.1" {
@@ -29,23 +14,24 @@ fn listener() -> Option<Listener> needs { std.sys.Env } {
     }
     let port = std.num.parse_u16(std.sys.Env.var("PORT") ?? "8080") ?? return .None
     if port == 0 { return .None }
-    .Some(Listener { host, addr, port })
+    .Some((host, addr, port))
 }
 
 pub fn main() -> u8 {
     provide { std.sys.Host } {
-        let .Some(token) = credential() else {
+        let token = std.sys.Env.var("BLOODBANK_TOKEN") ?? ""
+        defer std.text.zeroize(mut token)
+        if token.is_empty() || std.bytes.ByteSet.range('!', '~').find_first_not(token, 0) is .Some {
             std.sys.Stdio.eprintln("Set BLOODBANK_TOKEN to a nonempty Bearer token.")
             return 1
         }
-        defer std.text.zeroize(mut token)
-        let .Some(bind) = listener() else {
+        let .Some((host, addr, port)) = listener() else {
             std.sys.Stdio.eprintln("Check BLOODBANK_HOST, BLOODBANK_BIND and PORT.")
             return 1
         }
         let dir = std.sys.Env.var("BLOODBANK_DATA_DIR") ?? "/data"
         let test_storage = std.sys.Env.var("BLOODBANK_TEST_STORAGE") == .Some("1")
-        if test_storage && bind.addr != http.LOOPBACK { return 1 }
+        if test_storage && addr != http.LOOPBACK { return 1 }
         let storage = Storage.open(dir, test_storage) catch {
             _ => {
                 std.sys.Stdio.eprintln("A writable bank volume is required.")
@@ -54,11 +40,11 @@ pub fn main() -> u8 {
         }
         defer Storage.close(move storage)
         if !storage.writable() { return 1 }
-        let server = new_server(bind.host) ?? return 1
-        let options = http.ServeOptions { addr: bind.addr, config: server.http_config() }
+        let server = new_server(host) ?? return 1
+        let options = http.ServeOptions { addr, config: server.http_config() }
         provide { Bank(storage, token, move server) } {
             try {
-                http.serve_with(bind.port, options, { _ => .Continue })?
+                http.serve_with(port, options, { _ => .Continue })?
                 0
             } catch {
                 _ => {

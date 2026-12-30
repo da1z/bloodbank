@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, readFileSync } from 'node:fs'
 import { once } from 'node:events'
 import { request } from 'node:http'
 import { createServer as httpsServer } from 'node:https'
 import { setDefaultCACertificates } from 'node:tls'
+import { ErrorCode } from '@modelcontextprotocol/sdk/types.js'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { createServer } from 'node:net'
@@ -33,19 +34,15 @@ function checkPrivacy(text) {
   }
 }
 
-function environment(dir, credential, options) {
-  return {
-    BLOODBANK_HOST: 'localhost',
-    BLOODBANK_DATA_DIR: dir,
-    BLOODBANK_TOKEN: credential,
-    BLOODBANK_TEST_STORAGE: '1',
-    ...options
-  }
+const testEnv = {
+  BLOODBANK_HOST: 'localhost',
+  BLOODBANK_TOKEN: token,
+  BLOODBANK_TEST_STORAGE: '1'
 }
 
-function rejectsStartup(dir, credential, options = {}) {
+function rejectsStartup(dir, overrides) {
   const run = spawnSync(binary, {
-    env: environment(dir, credential, options),
+    env: { ...testEnv, BLOODBANK_DATA_DIR: dir, ...overrides },
     timeout: 5000
   })
   assert.ifError(run.error)
@@ -54,7 +51,19 @@ function rejectsStartup(dir, credential, options = {}) {
 }
 
 test('startup fails without a usable credential', t => {
-  for (const value of [undefined, '', '   ', 'two words']) rejectsStartup(directory(t), value)
+  const dir = directory(t)
+  for (const value of [undefined, '', '   ', 'two words']) {
+    rejectsStartup(dir, { BLOODBANK_TOKEN: value })
+  }
+})
+
+test('invalid host, port or bind address prevents startup', t => {
+  const dir = directory(t)
+  for (const host of [undefined, '', '*', 'https://example.org', 'example.org/path', 'user@example.org']) {
+    rejectsStartup(dir, { BLOODBANK_HOST: host })
+  }
+  rejectsStartup(dir, { PORT: '0' })
+  rejectsStartup(dir, { BLOODBANK_BIND: 'unknown' })
 })
 
 async function readOnly(dir, run) {
@@ -68,14 +77,14 @@ async function readOnly(dir, run) {
 
 test('startup fails without writable storage', async t => {
   const dir = directory(t)
-  rejectsStartup(join(dir, 'missing'), token)
-  await readOnly(dir, () => rejectsStartup(dir, token))
+  rejectsStartup(join(dir, 'missing'))
+  await readOnly(dir, () => rejectsStartup(dir))
 })
 
 test('a plain directory cannot substitute for a mounted volume', t => {
   const dir = directory(t)
-  rejectsStartup(dir + '/', token, { BLOODBANK_TEST_STORAGE: undefined })
-  rejectsStartup(dir, token, { BLOODBANK_BIND: '0.0.0.0' })
+  rejectsStartup(dir + '/', { BLOODBANK_TEST_STORAGE: undefined })
+  rejectsStartup(dir, { BLOODBANK_BIND: '0.0.0.0' })
 })
 
 const loopback = '127.0.0.1'
@@ -96,7 +105,7 @@ async function start(t, host = 'localhost') {
   await once(socket, 'close')
 
   const child = spawn(binary, [], {
-    env: environment(dir, token, { PORT: String(port), BLOODBANK_HOST: host })
+    env: { ...testEnv, BLOODBANK_DATA_DIR: dir, PORT: String(port), BLOODBANK_HOST: host }
   })
   let logs = ''
   child.stdout.on('data', data => { logs += data })
@@ -133,40 +142,28 @@ test('storage loss stops readiness and authenticated requests', async t => {
   })
   assert.equal((await fetch(url + '/healthz')).status, 200)
   renameSync(dir, dir + '-old')
-  for (const replaced of [false, true]) {
-    if (replaced) mkdirSync(dir)
-    const res = await fetch(url + '/healthz')
-    assert.equal(res.status, 503)
-    assert.equal(await res.text(), 'unavailable\n')
-  }
+  assert.equal((await fetch(url + '/healthz')).status, 503)
+  mkdirSync(dir)
+  const res = await fetch(url + '/healthz')
+  assert.equal(res.status, 503)
+  assert.equal(await res.text(), 'unavailable\n')
 })
 
 test('readiness fails if the database is replaced on the same volume', async t => {
   const { url, dir } = await start(t)
   const file = join(dir, 'bank.sqlite')
-  rmSync(file, { force: true })
+  rmSync(file)
   mkdirSync(file)
   assert.equal((await fetch(url + '/healthz')).status, 503)
 })
 
 // Terminate TLS outside Blood. Only the private hop uses plain HTTP.
 async function behindHttps(t) {
-  const dir = directory(t)
-  const certPath = join(dir, 'cert.pem')
-  const keyPath = join(dir, 'key.pem')
-  const config = join(dir, 'openssl.cnf')
-  writeFileSync(config, `[req]
-distinguished_name = dn
-prompt = no
-x509_extensions = extensions
-[dn]
-CN = localhost
-[extensions]
-subjectAltName = IP:${loopback}
-`)
-  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
-    '-keyout', keyPath, '-out', certPath, '-config', config], { stdio: 'pipe' })
-  const cert = readFileSync(certPath, 'utf8')
+  const keyPath = join(directory(t), 'key.pem')
+  const cert = execFileSync('openssl', [
+    'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-keyout', keyPath,
+    '-subj', '/CN=localhost', '-addext', `subjectAltName=IP:${loopback}`
+  ], { encoding: 'utf8', stdio: 'pipe' })
   setDefaultCACertificates([cert])
   const proxy = httpsServer({ cert, key: readFileSync(keyPath) }, (req, res) => {
     const upstream = request({
@@ -199,7 +196,7 @@ async function connect(t, endpoint, name) {
   return { client, transport }
 }
 
-test('two independent HTTPS sessions discover the same catalog', async t => {
+test('HTTPS sessions share a catalog and enforce access on every request', async t => {
   const endpoint = await behindHttps(t)
   const a = await connect(t, endpoint, 'agent-a')
   const b = await connect(t, endpoint, 'agent-b')
@@ -207,29 +204,13 @@ test('two independent HTTPS sessions discover the same catalog', async t => {
   const catalog = await a.client.listTools()
   assert.deepEqual(catalog.tools, [])
   assert.deepEqual(await b.client.listTools(), catalog)
-  await a.transport.terminateSession()
-  assert.deepEqual(await b.client.listTools(), catalog)
-})
 
-test('invalid host, port or bind address prevents startup', t => {
-  const dir = directory(t)
-  for (const host of [undefined, '', '*', 'https://example.org', 'example.org/path', 'user@example.org']) {
-    rejectsStartup(dir, token, { BLOODBANK_HOST: host })
-  }
-  rejectsStartup(dir, token, { PORT: '0' })
-  rejectsStartup(dir, token, { BLOODBANK_BIND: 'unknown' })
-})
-
-test('each MCP request checks the token and origin before using a session', async t => {
-  const endpoint = await behindHttps(t)
-  const { client, transport } = await connect(t, endpoint, 'agent-a')
   const session = {
-    'Mcp-Session-Id': transport.sessionId,
-    'MCP-Protocol-Version': transport.protocolVersion
+    'Mcp-Session-Id': a.transport.sessionId,
+    'MCP-Protocol-Version': a.transport.protocolVersion
   }
-  const jsonHeaders = { Accept: 'application/json, text/event-stream', 'Content-Type': 'application/json' }
   const init = { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'agent-a', version: '1' } }
-  const call = { name: 'save_memory', arguments: { content: marker } }
+  const call = { name: 'unknown_tool', arguments: { content: marker } }
   const requests = [
     ['POST', 'initialize', init],
     ['POST', 'notifications/initialized'],
@@ -248,8 +229,10 @@ test('each MCP request checks the token and origin before using a session', asyn
       [token, 'http://' + endpoint.host, 403]
     ]) {
       const headers = {
-        ...jsonHeaders,
-        Origin: origin, ...(rpc === 'initialize' ? {} : session)
+        Accept: 'application/json, text/event-stream',
+        'Content-Type': 'application/json',
+        Origin: origin,
+        ...(rpc === 'initialize' ? {} : session)
       }
       if (authorization) headers.Authorization = 'Bearer ' + authorization
       const res = await fetch(endpoint, { method, headers, body })
@@ -258,19 +241,15 @@ test('each MCP request checks the token and origin before using a session', asyn
       await res.body?.cancel()
     }
   }
-  const rejected = await fetch(endpoint, {
-    method: 'POST',
-    headers: { ...jsonHeaders, ...session, Authorization: 'Bearer ' + token },
-    body: JSON.stringify({ jsonrpc: '2.0', method: 'tools/call', id: 8, params: call })
-  })
-  assert.equal(rejected.status, 200)
-  assert.ok((await rejected.json()).error)
-  assert.deepEqual((await client.listTools()).tools, [])
-  await transport.terminateSession()
+  await assert.rejects(a.client.callTool(call), { code: ErrorCode.InvalidParams })
+  assert.deepEqual(await a.client.listTools(), catalog)
+  await a.transport.terminateSession()
   const expired = await fetch(endpoint, {
     method: 'DELETE', headers: { ...session, Authorization: 'Bearer ' + token }
   })
   assert.equal(expired.status, 404)
+  assert.deepEqual(await b.client.listTools(), catalog)
+
   const health = await fetch(new URL('/healthz', endpoint))
   assert.equal(health.status, 200)
   checkPrivacy(JSON.stringify([...health.headers]) + await health.text())
