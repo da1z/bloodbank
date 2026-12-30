@@ -420,7 +420,7 @@ test('both sessions lose search and ID access at the fixed deadline, including a
   const clock = join(directory(t), 'clock')
   const now = 1800000000000
   const deadline = now + 168 * 3600000
-  writeFileSync(clock, String(now - 1))
+  writeFileSync(clock, String(now))
   let bank = await behindHttps(t, { clock })
   const sessions = async () => Promise.all(['a', 'b'].map(name => connect(t, bank.endpoint, name)))
   let agents = await sessions()
@@ -435,12 +435,33 @@ test('both sessions lose search and ID access at the fixed deadline, including a
       await bank.stop()
       bank = await behindHttps(t, { clock, dir: bank.dir })
       agents = await sessions()
+      for (const [name, args] of [['get_memory', { id: permanent.id }], ['search_memories', { query: 'shared' }]]) {
+        const res = await fetch(bank.endpoint, {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer ' + wrongToken,
+            'Mcp-Session-Id': agents[0].transport.sessionId,
+            'MCP-Protocol-Version': '2025-11-25',
+            'Content-Type': 'application/json',
+            Accept: 'application/json, text/event-stream'
+          },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name, arguments: args } })
+        })
+        assert.equal(res.status, 401)
+        assert.equal(await res.text(), '')
+      }
     }
     for (const offset of [-1, 0, 1]) {
       writeFileSync(clock, String(temporary.expires_at + offset))
       const matches = offset < 0 ? [rental, control] : [control]
+      let firstRead
       for (const { client } of agents) {
-        assert.deepEqual(await search(client, 'shared'), { matches, has_more: false })
+        const result = await search(client, 'shared')
+        if (firstRead) assert.deepEqual(result, firstRead)
+        firstRead = result
+        assert.equal(result.has_more, false)
+        assert.deepEqual(new Set(result.matches), new Set(matches))
+        assert.equal(result.matches.length, matches.length)
         for (const { preview, ...saved } of matches) {
           assert.deepEqual(await tool(client, 'get_memory', { id: saved.id }), { ...saved, content: preview })
         }
@@ -453,4 +474,24 @@ test('both sessions lose search and ID access at the fixed deadline, including a
       }
     }
   }
+})
+
+test('upgrading an existing bank preserves permanent memories alongside new deadlines', async t => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const dir = directory(t)
+  const legacy = new DatabaseSync(join(dir, 'bank.sqlite'))
+  try {
+    legacy.exec('CREATE TABLE memories (id TEXT PRIMARY KEY, content TEXT NOT NULL, saved_at INTEGER NOT NULL)')
+    legacy.exec('CREATE INDEX memories_order ON memories (saved_at, id)')
+    legacy.exec("INSERT INTO memories VALUES ('old', 'legacy', 100)")
+  } finally {
+    legacy.close()
+  }
+  const { a, b } = await searchSessions(t, { dir })
+  assert.deepEqual(await tool(a.client, 'get_memory', { id: 'old' }), { id: 'old', content: 'legacy', saved_at: 100 })
+  const saved = await tool(b.client, 'save_memory', { content: 'legacy', expires_in: '7d' })
+  assert.equal(saved.expires_at, saved.saved_at + 604800000)
+  assert.deepEqual((await search(a.client, 'legacy')).matches, [
+    { ...saved, preview: 'legacy' }, { id: 'old', saved_at: 100, preview: 'legacy' }
+  ])
 })

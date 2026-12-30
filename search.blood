@@ -65,7 +65,7 @@ priv fn find_matches(mut db: bsqlite.Database, terms: Set<str>, limit: u64, now:
     let offset: i64 = 0
     loop {
         let rows = db.query_params(
-            "SELECT id, saved_at, content, expires_at FROM memories WHERE expires_at IS NULL OR expires_at > ? ORDER BY saved_at DESC, id DESC LIMIT 32 OFFSET ?",
+            "SELECT id, saved_at, content, expires_at FROM memories WHERE $LIVE_MEMORY ORDER BY saved_at DESC, id DESC LIMIT 32 OFFSET ?",
             [.Int(now), .Int(offset)],
         ) ?? return .None
         for row in rows.rows {

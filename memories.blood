@@ -1,5 +1,8 @@
 namespace bloodbank
 
+// Bind the same operation timestamp for every search batch or ID lookup.
+const LIVE_MEMORY: str = "(expires_at IS NULL OR expires_at > ?)"
+
 @derive(std.Json)
 struct Saved {
     id: str
@@ -66,7 +69,7 @@ fn Storage.call_tool(storage: Storage, call: mcp.Tool.Call, now: i64) -> mcp.Too
         let failed = mcp.Tool.Result.error("Read failed")
         let rows = storage.writer.with { mut db =>
             try db.query_params(
-                "SELECT content, saved_at, expires_at FROM memories WHERE id = ? AND (expires_at IS NULL OR expires_at > ?)",
+                "SELECT content, saved_at, expires_at FROM memories WHERE id = ? AND $LIVE_MEMORY",
                 [bsqlite.OwnedVal.text(value), .Int(now)],
             )
         }
