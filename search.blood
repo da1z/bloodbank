@@ -27,14 +27,6 @@ priv fn words(text: str) -> Set<str> {
     words
 }
 
-priv fn matches_all(content: str, terms: Set<str>) -> bool {
-    let tokens = words(content)
-    for term in terms.items_view() {
-        if !tokens.contains(term) { return false }
-    }
-    true
-}
-
 priv fn preview(move content: str) -> str {
     let count: u64 = 0
     let end: u64 = 0
@@ -50,7 +42,7 @@ fn Storage.search(storage: Storage, args: std.json.Value) -> mcp.Tool.Result nee
     let invalid = mcp.Tool.Result.error("Invalid search arguments")
     let query = args.get("query") ?? return invalid
     let terms = words(query.as_str() ?? return invalid)
-    if terms.len() == 0 { return invalid }
+    if terms.is_empty() { return invalid }
     let limit: u64 = if args.len() == 1 { 10 } else {
         if args.len() != 2 { return invalid }
         let value = args.get("limit") ?? return invalid
@@ -75,10 +67,9 @@ priv fn find_matches(mut db: bsqlite.Database, terms: Set<str>, limit: u64) -> O
             "SELECT id, saved_at, content FROM memories ORDER BY saved_at DESC, id DESC LIMIT 32 OFFSET ?",
             [.Int(offset)],
         ) ?? return .None
-        if rows.is_empty() { break }
         for row in rows.rows {
             let content = row.vals[2].as_str() ?? return .None
-            if !matches_all(content, terms) { continue }
+            if !terms.is_subset(words(content)) { continue }
             if matches.len() == limit { return .Some(SearchResult { matches, has_more: true }) }
             let id = row.vals[0].as_str() ?? return .None
             let saved_at = row.vals[1].as_i64() ?? return .None
