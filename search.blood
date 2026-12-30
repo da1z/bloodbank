@@ -4,6 +4,7 @@ namespace bloodbank
 struct Match {
     id: str
     saved_at: i64
+    @std.Json(omit_empty) expires_at: Option<i64>
     preview: str
 }
 
@@ -38,7 +39,7 @@ priv fn preview(move content: str) -> str {
     "${content[0..end]}[truncated ${count - 500} chars more]"
 }
 
-fn Storage.search(storage: Storage, args: std.json.Value) -> mcp.Tool.Result needs { std.sys.Fs } {
+fn Storage.search(storage: Storage, args: std.json.Value, now: i64) -> mcp.Tool.Result needs { std.sys.Fs } {
     let invalid = mcp.Tool.Result.error("Invalid search arguments")
     let query = args.get("query") ?? return invalid
     let terms = words(query.as_str() ?? return invalid)
@@ -51,21 +52,21 @@ fn Storage.search(storage: Storage, args: std.json.Value) -> mcp.Tool.Result nee
     if limit < 1 || limit > 50 { return invalid }
 
     let failed = mcp.Tool.Result.error("Read failed")
-    let result = storage.writer.with { mut db => find_matches(mut db, terms, limit) }
+    let result = storage.writer.with { mut db => find_matches(mut db, terms, limit, now) }
     let .Some(result) = move result else { return failed }
     mcp.Tool.Result.structured(result) ?? failed
 }
 
 // Keep one writer lock and a total order across batches, even for simultaneous saves.
-priv fn find_matches(mut db: bsqlite.Database, terms: Set<str>, limit: u64) -> Option<SearchResult>
+priv fn find_matches(mut db: bsqlite.Database, terms: Set<str>, limit: u64, now: i64) -> Option<SearchResult>
     needs { std.sys.Fs }
 {
     let matches = Vec.new<Match>()
     let offset: i64 = 0
     loop {
         let rows = db.query_params(
-            "SELECT id, saved_at, content FROM memories ORDER BY saved_at DESC, id DESC LIMIT 32 OFFSET ?",
-            [.Int(offset)],
+            "SELECT id, saved_at, content, expires_at FROM memories WHERE expires_at IS NULL OR expires_at > ? ORDER BY saved_at DESC, id DESC LIMIT 32 OFFSET ?",
+            [.Int(now), .Int(offset)],
         ) ?? return .None
         for row in rows.rows {
             let content = row.vals[2].as_str() ?? return .None
@@ -73,7 +74,8 @@ priv fn find_matches(mut db: bsqlite.Database, terms: Set<str>, limit: u64) -> O
             if matches.len() == limit { return .Some(SearchResult { matches, has_more: true }) }
             let id = row.vals[0].as_str() ?? return .None
             let saved_at = row.vals[1].as_i64() ?? return .None
-            matches.push(Match { id, saved_at, preview: preview(move content) })
+            let expires_at = row.vals[3].as_i64()
+            matches.push(Match { id, saved_at, expires_at, preview: preview(move content) })
         }
         if rows.rows.len() < 32 { break }
         offset = offset + 32

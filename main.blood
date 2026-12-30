@@ -32,6 +32,8 @@ pub fn main() -> u8 {
         let dir = std.sys.Env.var("BLOODBANK_DATA_DIR") ?? "/data"
         let test_storage = std.sys.Env.var("BLOODBANK_TEST_STORAGE") == .Some("1")
         if test_storage && addr != http.LOOPBACK { return 1 }
+        let test_clock = std.sys.Env.var("BLOODBANK_TEST_CLOCK")
+        if test_clock.is_some() && !test_storage { return 1 }
         let server = new_server(host) ?? return 1
         let storage = Storage.open(dir, test_storage) catch {
             _ => {
@@ -44,7 +46,7 @@ pub fn main() -> u8 {
             return 1
         }
         let options = http.ServeOptions { addr, config: server.http_config() }
-        provide { Bank(move storage, token, move server) } {
+        provide { Bank(move storage, token, move server, test_clock) } {
             try {
                 http.serve_with(port, options, { _ => .Continue })?
                 0

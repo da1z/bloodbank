@@ -25,8 +25,8 @@ fn new_server(host: str) -> mcp.http.Server fails { mcp.Error, mcp.http.Error } 
     }
     let save = mcp.Tool.new(
         "save_memory",
-        "Save selected useful context proactively or on request. Save only the relevant detail, never import chats. Each save creates a permanent memory.",
-        mcp.Schema.parse(r#"{"type":"object","properties":{"content":{"type":"string","minLength":1}},"required":["content"],"additionalProperties":false}"#)?,
+        "Save selected useful context proactively or on request. Save only the relevant detail, never import chats. Omit expires_in for permanent storage or use a positive whole number plus m (minutes), h (hours) or d (24-hour days).",
+        mcp.Schema.parse(r#"{"type":"object","properties":{"content":{"type":"string","minLength":1},"expires_in":{"type":"string","minLength":2}},"required":["content"],"additionalProperties":false}"#)?,
     )
     let get = mcp.Tool.new(
         "get_memory",
@@ -42,7 +42,7 @@ fn new_server(host: str) -> mcp.http.Server fails { mcp.Error, mcp.http.Error } 
     mcp.http.Server.new(move config, move catalog)?
 }
 
-layer Bank(move storage: Storage, token: str, move server: mcp.http.Server): http.App
+layer Bank(move storage: Storage, token: str, move server: mcp.http.Server, test_clock: Option<str>): http.App
     needs { std.sys.Fs, std.sys.Random, std.sys.Clock }
 {
     defer Storage.close(move storage)
@@ -74,7 +74,12 @@ layer Bank(move storage: Storage, token: str, move server: mcp.http.Server): htt
             let mcp.http.Outcome { response, event, stream_id, .. } = move outcome
             if event is .Some(.CallTool { call }) {
                 let sid = stream_id ?? return http.Response.empty(500)
-                let result = storage.call_tool(call)
+                let now = if test_clock is .Some(path) {
+                    let text = std.sys.Fs.read_text(path) ?? return http.Response.empty(503)
+                    std.num.parse_i64(text) ?? return http.Response.empty(503)
+                } else { std.sys.Clock.wall().ns / 1_000_000 }
+                if now < 0 { return http.Response.empty(503) }
+                let result = storage.call_tool(call, now)
                 if !(server.reply_tool(sid, move result) is .Queued) { return http.Response.empty(500) }
             }
             let res = server.finish_http_response(move response)

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { isDeepStrictEqual } from 'node:util'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, readFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
 import { once } from 'node:events'
 import { request } from 'node:http'
 import { createServer as httpsServer } from 'node:https'
@@ -96,7 +96,7 @@ async function listen(server) {
   return server.address().port
 }
 
-async function start(t, host = 'localhost', { dir = join(directory(t), 'data'), limitFileSize } = {}) {
+async function start(t, host = 'localhost', { dir = join(directory(t), 'data'), limitFileSize, clock } = {}) {
   mkdirSync(dir, { recursive: true })
   const socket = createServer()
   const port = await listen(socket)
@@ -108,7 +108,7 @@ async function start(t, host = 'localhost', { dir = join(directory(t), 'data'), 
     ? ['/bin/bash', ['-c', 'trap "" XFSZ; ulimit -f 96 || exit 1; exec "$0"', binary]]
     : [binary, []]
   const child = spawn(...command, {
-    env: { ...testEnv, BLOODBANK_DATA_DIR: dir, PORT: String(port), BLOODBANK_HOST: host }
+    env: { ...testEnv, BLOODBANK_TEST_CLOCK: clock, BLOODBANK_DATA_DIR: dir, PORT: String(port), BLOODBANK_HOST: host }
   })
   let logs = ''
   child.stdout.on('data', data => { logs += data })
@@ -251,7 +251,7 @@ test('HTTPS sessions share a catalog and enforce access on every request', async
   }
   // Unsupported lifetimes must never silently create permanent records.
   const temporary = await a.client.callTool({
-    name: 'save_memory', arguments: { content: marker, expires_in: '7d' }
+    name: 'save_memory', arguments: { content: marker, expires_in: '1h30m' }
   })
   assert.equal(temporary.isError, true)
   assert.ok(readFileSync(database).equals(before), 'rejected request modified the bank')
@@ -330,8 +330,8 @@ test('an obstructed journal fails reads and readiness', async t => {
   assert.equal((await fetch(new URL('/healthz', endpoint))).status, 503)
 })
 
-async function searchSessions(t) {
-  const { endpoint } = await behindHttps(t)
+async function searchSessions(t, options) {
+  const { endpoint } = await behindHttps(t, options)
   const a = await connect(t, endpoint, 'a')
   const b = await connect(t, endpoint, 'b')
   return { a, b }
@@ -361,16 +361,20 @@ test('search requires every whole word and preserves accents across scripts', as
   }
 })
 
-test('search limits apply only to matches, newest first', async t => {
-  const { a, b } = await searchSessions(t)
+test('search limits and has_more count only live matches, newest first', async t => {
+  const clock = join(directory(t), 'clock')
+  const { a, b } = await searchSessions(t, { clock })
   const saved = []
   for (let i = 0; i < 51; i++) {
+    writeFileSync(clock, String(1800000000000 + i))
     const content = i < 10 ? 'ticket exact' : 'ticket'
     const record = await tool(a.client, 'save_memory', { content })
     if (saved.length) assert.ok(record.saved_at > saved[0].saved_at)
     saved.unshift({ ...record, preview: content })
-    await delay(2)
   }
+  writeFileSync(clock, '1800000000051')
+  const expired = await tool(a.client, 'save_memory', { content: 'ticket exact', expires_in: '1m' })
+  writeFileSync(clock, String(expired.expires_at))
   await tool(a.client, 'save_memory', { content: 'tickets' })
   for (const limit of [undefined, 1, 25, 50]) {
     assert.deepEqual(await search(b.client, 'ticket', limit), {
@@ -396,4 +400,57 @@ test('a second session refines a miss and reads a memory by a keyword beyond the
   assert.deepEqual(matches, [{ ...saved, preview: prefix + '[truncated 20 chars more]' }])
   const original = await tool(b.client, 'get_memory', { id: matches[0].id })
   assert.deepEqual(original, { ...saved, content })
+})
+
+test('save accepts one positive lifetime and rejects invalid requests without saving', async t => {
+  const { a, b } = await searchSessions(t)
+  for (const expires_in of ['0m', '-1h', '1.5d', '1h30m', '', '1', '1w', '+2h', ' 1h', '1H',
+    '999999999999999999999d', '9223372036854775807m', null, 1]) {
+    const result = await a.client.callTool({ name: 'save_memory', arguments: { content: marker, expires_in } })
+    assert.equal(result.isError, true)
+  }
+  assert.deepEqual(await search(b.client, marker), { matches: [], has_more: false })
+  for (const [expires_in, duration] of [['45m', 2700000], ['12h', 43200000], ['7d', 604800000]]) {
+    const saved = await tool(a.client, 'save_memory', { expires_in, content: marker })
+    assert.equal(saved.expires_at, saved.saved_at + duration)
+  }
+})
+
+test('both sessions lose search and ID access at the fixed deadline, including after restart', async t => {
+  const clock = join(directory(t), 'clock')
+  const now = 1800000000000
+  const deadline = now + 168 * 3600000
+  writeFileSync(clock, String(now - 1))
+  let bank = await behindHttps(t, { clock })
+  const sessions = async () => Promise.all(['a', 'b'].map(name => connect(t, bank.endpoint, name)))
+  let agents = await sessions()
+  const permanent = await tool(agents[0].client, 'save_memory', { content: 'shared control' })
+  writeFileSync(clock, String(now))
+  const temporary = await tool(agents[0].client, 'save_memory', { content: 'shared rental', expires_in: '7d' })
+  assert.equal(temporary.expires_at, deadline)
+  const control = { ...permanent, preview: 'shared control' }
+  const rental = { ...temporary, preview: 'shared rental' }
+  for (const restart of [false, true]) {
+    if (restart) {
+      await bank.stop()
+      bank = await behindHttps(t, { clock, dir: bank.dir })
+      agents = await sessions()
+    }
+    for (const offset of [-1, 0, 1]) {
+      writeFileSync(clock, String(temporary.expires_at + offset))
+      const matches = offset < 0 ? [rental, control] : [control]
+      for (const { client } of agents) {
+        assert.deepEqual(await search(client, 'shared'), { matches, has_more: false })
+        for (const { preview, ...saved } of matches) {
+          assert.deepEqual(await tool(client, 'get_memory', { id: saved.id }), { ...saved, content: preview })
+        }
+        if (offset >= 0) {
+          const miss = await client.callTool({ name: 'get_memory', arguments: { id: temporary.id } })
+          assert.equal(miss.isError, true)
+          assert.equal(miss.content[0].text, 'Memory not found')
+          assert.equal(miss.structuredContent, undefined)
+        }
+      }
+    }
+  }
 })

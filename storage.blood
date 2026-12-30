@@ -28,7 +28,11 @@ fn Storage.open(directory: str, test_storage: bool) -> Storage
     let writer = bsqlite.Database.open_writer_with_key(path, dir, key)?
     errdefer bsqlite.Database.close(move writer)
     // bsqlite defers file creation until the first committed change.
-    let _ = writer.exec("CREATE TABLE IF NOT EXISTS memories (id TEXT PRIMARY KEY, content TEXT NOT NULL, saved_at INTEGER NOT NULL)")?
+    let _ = writer.exec("CREATE TABLE IF NOT EXISTS memories (id TEXT PRIMARY KEY, content TEXT NOT NULL, saved_at INTEGER NOT NULL, expires_at INTEGER)")?
+    // Banks created before lifetime support contain only permanent memories.
+    if (try writer.query("SELECT expires_at FROM memories LIMIT 0")).is_err() {
+        let _ = writer.exec("ALTER TABLE memories ADD COLUMN expires_at INTEGER")?
+    }
     let _ = writer.exec("CREATE INDEX IF NOT EXISTS memories_order ON memories (saved_at, id)")?
     let file_id = std.sys.Fs.stat(path)?.file_id() ?? fail Unavailable {}
     Storage { dir, dir_id, path, file_id, writer: std.sync.Mutex.new(move writer) }
@@ -62,6 +66,6 @@ fn Storage.writable(storage: Storage) -> bool needs { std.sys.Fs, std.sys.Random
 fn Storage.ready(storage: Storage) -> bool needs { std.sys.Fs, std.sys.Random } {
     if !storage.writable() { return false }
     storage.writer.with { mut db =>
-        (try db.query("SELECT id, content, saved_at FROM memories LIMIT 0")).is_ok()
+        (try db.query("SELECT id, content, saved_at, expires_at FROM memories LIMIT 0")).is_ok()
     }
 }

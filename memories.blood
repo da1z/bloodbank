@@ -4,6 +4,7 @@ namespace bloodbank
 struct Saved {
     id: str
     saved_at: i64
+    @std.Json(omit_empty) expires_at: Option<i64>
 }
 
 @derive(std.Json)
@@ -11,39 +12,70 @@ struct Memory {
     id: str
     content: str
     saved_at: i64
+    @std.Json(omit_empty) expires_at: Option<i64>
 }
 
-fn Storage.call_tool(storage: Storage, call: mcp.Tool.Call) -> mcp.Tool.Result
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Random }
+priv fn deadline(lifetime: str, now: i64) -> Option<i64> {
+    if lifetime.len() < 2 || lifetime.starts_with("+") { return .None }
+    let end = lifetime.len() - 1
+    let unit: i64 = match lifetime.byte(end) {
+        'm' => 60_000,
+        'h' => 3_600_000,
+        'd' => 86_400_000,
+        _ => return .None,
+    }
+    let count = std.num.parse_i64(lifetime[0..end]) ?? return .None
+    if count <= 0 || count > (std.i64.MAX - now) / unit { return .None }
+    .Some(now + count * unit)
+}
+
+fn Storage.call_tool(storage: Storage, call: mcp.Tool.Call, now: i64) -> mcp.Tool.Result
+    needs { std.sys.Fs, std.sys.Random }
 {
     let invalid = mcp.Tool.Result.error("Invalid memory arguments")
     let args = call.decode<std.json.Value>() ?? return invalid
-    if call.name == "search_memories" { return storage.search(args) }
-    let .Object { keys, values } = move args else { return invalid }
-    if keys.len() != 1 { return invalid }
-    let .Str { value } = values[0] else { return invalid }
-    if value.is_empty() { return invalid }
-    if call.name == "save_memory" && keys[0] == "content" {
+    if call.name == "search_memories" { return storage.search(args, now) }
+    if call.name == "save_memory" {
+        let content = args.get("content") ?? return invalid
+        let .Str { value } = move content else { return invalid }
+        if value.is_empty() { return invalid }
+        let saved_at = now
+        let expires_at: Option<i64> = if args.len() == 1 { .None } else {
+            if args.len() != 2 { return invalid }
+            let lifetime = args.get("expires_in") ?? return invalid
+            let .Str { value } = move lifetime else { return invalid }
+            .Some(deadline(value, saved_at) ?? return invalid)
+        }
+        let expiry: bsqlite.OwnedVal = match expires_at {
+            .Some(ms) => .Int(ms),
+            .None => .Null,
+        }
         let nonce = std.sys.Random.bytes(16) ?? return mcp.Tool.Result.error("Save failed")
         let id = std.enc.hex_str(nonce)
-        let saved_at = std.sys.Clock.wall().ns / 1_000_000
         let changed = storage.writer.with { mut db =>
-            db.exec_params("INSERT INTO memories (id, content, saved_at) VALUES (?, ?, ?)",
-                [bsqlite.OwnedVal.text(id), bsqlite.OwnedVal.text(value), .Int(saved_at)]) ?? 0
+            db.exec_params("INSERT INTO memories (id, content, saved_at, expires_at) VALUES (?, ?, ?, ?)",
+                [bsqlite.OwnedVal.text(id), bsqlite.OwnedVal.text(value), .Int(saved_at), move expiry]) ?? 0
         }
         if changed != 1 { return mcp.Tool.Result.error("Save failed") }
-        return mcp.Tool.Result.structured(Saved { id, saved_at }) ?? mcp.Tool.Result.error("Response failed")
+        return mcp.Tool.Result.structured(Saved { id, saved_at, expires_at }) ?? mcp.Tool.Result.error("Response failed")
     }
-    if call.name == "get_memory" && keys[0] == "id" {
+    if call.name == "get_memory" && args.len() == 1 {
+        let id = args.get("id") ?? return invalid
+        let .Str { value } = move id else { return invalid }
+        if value.is_empty() { return invalid }
         let failed = mcp.Tool.Result.error("Read failed")
         let rows = storage.writer.with { mut db =>
-            try db.query_params("SELECT content, saved_at FROM memories WHERE id = ?", [bsqlite.OwnedVal.text(value)])
+            try db.query_params(
+                "SELECT content, saved_at, expires_at FROM memories WHERE id = ? AND (expires_at IS NULL OR expires_at > ?)",
+                [bsqlite.OwnedVal.text(value), .Int(now)],
+            )
         }
         let .Ok(rows) = move rows else { return failed }
         if rows.is_empty() { return mcp.Tool.Result.error("Memory not found") }
         let content = rows.rows[0].vals[0].as_str() ?? return failed
         let saved_at = rows.rows[0].vals[1].as_i64() ?? return failed
-        return mcp.Tool.Result.structured(Memory { id: value.clone(), content, saved_at }) ?? failed
+        let expires_at = rows.rows[0].vals[2].as_i64()
+        return mcp.Tool.Result.structured(Memory { id: value, content, saved_at, expires_at }) ?? failed
     }
     invalid
 }

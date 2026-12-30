@@ -2,7 +2,7 @@
 
 Bloodbank is a private memory bank for your AI assistants. One assistant can save a useful detail so another can pick up where you left off.
 
-**Still in development.** The examples below show how Bloodbank will work. Connected agents can save permanent memories, search by keyword and read them by ID. Expiration, forgetting and one-click installation are planned. [Follow progress on GitHub](https://github.com/da1z/bloodbank/issues?q=is%3Aissue%20is%3Aopen%20label%3Abloodbank-v1).
+**Still in development.** The examples below show how Bloodbank will work. Connected agents can save permanent or temporary memories, search by keyword and read them by ID. Forgetting and one-click installation are planned. [Follow progress on GitHub](https://github.com/da1z/bloodbank/issues?q=is%3Aissue%20is%3Aopen%20label%3Abloodbank-v1).
 
 ## From planning a trip to making dinner
 
@@ -25,7 +25,7 @@ It finds the kitchen note and suggests a one-pot lemon and spinach pasta you can
 | “For the next two hours, remember that we’re meeting at the museum’s side entrance.” | 2 hours |
 | “Remember our rental’s kitchen setup for a week.” | 7 days |
 
-An assistant can search your saved notes by keyword or look up a specific memory. Once a memory expires, neither method will return it. Copies may still exist in backups or in chats where an assistant already used it.
+An assistant can search your saved notes by keyword or look up a specific memory. Once a memory expires, neither method will return it. Copies may still exist on disk, in backups or in chats where an assistant already used it.
 
 ## Who can see my memories?
 
@@ -73,7 +73,7 @@ Check `GET /healthz` for HTTP 200. The process exits on invalid startup configur
 
 ### Verify the connection
 
-With Node.js 24.5 or later, OpenSSL on the PATH and Bash at `/bin/bash` for the file-size limit test, run the following after building. The suite sets `BLOODBANK_TEST_STORAGE=1` to allow ordinary temporary directories on a loopback listener. Leave this unset for real banks. Tests use synthetic credentials and a local HTTPS proxy. All cleartext traffic stays on loopback.
+With Node.js 24.5 or later, OpenSSL on the PATH and Bash at `/bin/bash` for the file-size limit test, run the following after building. The suite sets `BLOODBANK_TEST_STORAGE=1` to allow ordinary temporary directories on a loopback listener. Deadline tests also set `BLOODBANK_TEST_CLOCK` to a file containing Unix milliseconds. Leave both variables unset for real banks. Tests use synthetic credentials and a local HTTPS proxy. All cleartext traffic stays on loopback.
 
 ```sh
 npm ci --prefix tests
@@ -84,11 +84,13 @@ npm test --prefix tests
 
 | Tool | Example arguments |
 | --- | --- |
-| `save_memory` | `{"content":"Our rental has a stovetop and a microwave, but no oven."}` |
+| `save_memory` | `{"content":"Our rental has a stovetop and a microwave, but no oven.","expires_in":"7d"}` |
 | `search_memories` | `{"query":"rental","limit":10}` |
 | `get_memory` | `{"id":"<id returned by save>"}` |
 
-Each save returns a new `id` and `saved_at` in Unix milliseconds. Lookup returns those fields and the exact original `content`. All tools return structured JSON with a text fallback. Saves are permanent. The server rejects `expires_in` until lifetime support is available.
+Each save returns a new `id` and `saved_at` in Unix milliseconds. Lookup returns those fields and the exact original `content`. All tools return structured JSON with a text fallback.
+
+Omit `expires_in` for permanent storage. For a fixed lifetime, use a positive whole number followed by `m` (minutes), `h` (hours) or `d` (24-hour days), such as `45m`, `12h` or `7d`. Save, lookup and search matches include `expires_at` in Unix milliseconds for temporary memories. Reads never extend the deadline. At or after that instant, search excludes the memory and lookup reports it as missing.
 
 Search returns `matches` newest first, each with `id`, `saved_at` and `preview`. Every query word must appear as a whole word anywhere in the original, in any order. Case is ignored and accents matter. A miss returns an empty list. Try different keywords or narrow the query when `has_more` is true. The default limit is 10 and the allowed range is 1–50.
 
