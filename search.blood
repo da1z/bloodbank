@@ -1,0 +1,76 @@
+namespace bloodbank
+
+@derive(std.Json)
+struct Match {
+    id: str
+    saved_at: i64
+    preview: str
+}
+
+@derive(std.Json)
+struct SearchResult {
+    matches: Vec<Match>
+    has_more: bool
+}
+
+priv fn words(text: str) -> Set<str> {
+    let words = Set.new<str>()
+    let word = ""
+    for c in text.chars() {
+        if std.text.is_alphanumeric(c) || (!word.is_empty() && std.text.mark_kind(c).is_some()) {
+            std.text.push_char(mut word, std.text.fold_char(c))
+        } else if !word.is_empty() {
+            let _ = words.insert(std.mem.take(mut word))
+        }
+    }
+    if !word.is_empty() { let _ = words.insert(move word) }
+    words
+}
+
+priv fn matches_all(content: str, terms: Set<str>) -> bool {
+    let tokens = words(content)
+    for term in terms.items_view() {
+        if !tokens.contains(term) { return false }
+    }
+    true
+}
+
+priv fn preview(move content: str) -> str {
+    let count: u64 = 0
+    let end: u64 = 0
+    for (offset, _) in content.char_indices() {
+        if count == 500 { end = offset }
+        count = count + 1
+    }
+    if count <= 500 { return move content }
+    "${content[0..end]}[truncated ${count - 500} chars more]"
+}
+
+fn Storage.search(storage: Storage, args: std.json.Value) -> mcp.Tool.Result needs { std.sys.Fs } {
+    let invalid = mcp.Tool.Result.error("Invalid search arguments")
+    let query = args.get("query") ?? return invalid
+    let terms = words(query.as_str() ?? return invalid)
+    if terms.len() == 0 { return invalid }
+    let limit: u64 = if args.len() == 1 { 10 } else {
+        if args.len() != 2 { return invalid }
+        let value = args.get("limit") ?? return invalid
+        value.as_u64() ?? return invalid
+    }
+    if limit < 1 || limit > 50 { return invalid }
+
+    let failed = mcp.Tool.Result.error("Read failed")
+    let rows = storage.writer.with { mut db =>
+        try db.query("SELECT id, saved_at, content FROM memories ORDER BY saved_at DESC")
+    }
+    let .Ok(rows) = move rows else { return failed }
+    let matches = Vec.new<Match>()
+    let has_more = for row in rows.rows {
+        let content = row.vals[2].as_str() ?? return failed
+        if !matches_all(content, terms) { continue }
+        if matches.len() == limit { break true }
+        let id = row.vals[0].as_str() ?? return failed
+        let saved_at = row.vals[1].as_i64() ?? return failed
+        matches.push(Match { id, saved_at, preview: preview(move content) })
+    } else { false }
+    mcp.Tool.Result.structured(SearchResult { matches, has_more }) ?? failed
+}

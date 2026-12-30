@@ -2,7 +2,7 @@
 
 Bloodbank is a private memory bank for your AI assistants. One assistant can save a useful detail so another can pick up where you left off.
 
-**Still in development.** The examples below show how Bloodbank will work. Connected agents can save permanent memories and read them by ID. Search, expiration, forgetting and one-click installation are planned. [Follow progress on GitHub](https://github.com/da1z/bloodbank/issues?q=is%3Aissue%20is%3Aopen%20label%3Abloodbank-v1).
+**Still in development.** The examples below show how Bloodbank will work. Connected agents can save permanent memories, search by keyword and read them by ID. Expiration, forgetting and one-click installation are planned. [Follow progress on GitHub](https://github.com/da1z/bloodbank/issues?q=is%3Aissue%20is%3Aopen%20label%3Abloodbank-v1).
 
 ## From planning a trip to making dinner
 
@@ -69,7 +69,7 @@ Run one instance of `./bloodbank` behind a host-managed HTTPS reverse proxy. Kee
 | `BLOODBANK_BIND` | Defaults to `127.0.0.1`. Set to `0.0.0.0` only on a private network behind the HTTPS proxy. |
 | `PORT` | Internal HTTP port, default `8080`. |
 
-Check `GET /healthz` for HTTP 200. The process exits on invalid startup configuration or unavailable storage. A lost or unwritable directory returns 503. Configure the client with `https://bank.example.org/mcp` using your own host. Send the token in the Bearer authorization header on every request. Keep it out of URLs, chats and logs. Clients may omit Origin or send the public HTTPS origin. Each client initializes with MCP 2025-11-25, retains its session ID and reinitializes after restart. Discovery returns `save_memory` and `get_memory`.
+Check `GET /healthz` for HTTP 200. The process exits on invalid startup configuration or unavailable storage. A lost or unwritable directory returns 503. Configure the client with `https://bank.example.org/mcp` using your own host. Send the token in the Bearer authorization header on every request. Keep it out of URLs, chats and logs. Clients may omit Origin or send the public HTTPS origin. Each client initializes with MCP 2025-11-25, retains its session ID and reinitializes after restart. Discovery returns `save_memory`, `search_memories` and `get_memory`.
 
 ### Verify the connection
 
@@ -85,9 +85,14 @@ npm test --prefix tests
 | Tool | Example arguments |
 | --- | --- |
 | `save_memory` | `{"content":"Our rental has a stovetop and a microwave, but no oven."}` |
+| `search_memories` | `{"query":"rental","limit":10}` |
 | `get_memory` | `{"id":"<id returned by save>"}` |
 
-Each save returns a new `id` and `saved_at` in Unix milliseconds. Lookup returns those fields and the exact original `content`. Both tools return structured JSON with a text fallback. Saves are permanent. The server rejects `expires_in` until lifetime support is available.
+Each save returns a new `id` and `saved_at` in Unix milliseconds. Lookup returns those fields and the exact original `content`. All tools return structured JSON with a text fallback. Saves are permanent. The server rejects `expires_in` until lifetime support is available.
+
+Search returns `matches` newest first, each with `id`, `saved_at` and `preview`. Every query word must appear as a whole word anywhere in the original, in any order. Case is ignored and accents matter. A miss returns an empty list. Try different keywords or narrow the query when `has_more` is true. The default limit is 10 and the allowed range is 1–50.
+
+Previews show up to 500 Unicode code points followed by `[truncated X chars more]` if text was omitted. Use `get_memory` with a match’s ID to read the full text.
 
 The first release targets Streamable HTTP with a Bearer token, SQLite on a persistent volume and a portable Docker image. See the [storage probe](https://github.com/da1z/bloodbank/issues/4) and [hosting comparison](https://github.com/da1z/bloodbank/issues/2). Use synthetic memories in tests and reports.
 

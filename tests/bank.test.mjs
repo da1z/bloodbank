@@ -204,7 +204,7 @@ test('HTTPS sessions share a catalog and enforce access on every request', async
   const b = await connect(t, endpoint, 'agent-b')
   assert.notEqual(a.transport.sessionId, b.transport.sessionId)
   const catalog = await a.client.listTools()
-  assert.deepEqual(catalog.tools.map(tool => tool.name).sort(), ['get_memory', 'save_memory'])
+  assert.deepEqual(catalog.tools.map(tool => tool.name).sort(), ['get_memory', 'save_memory', 'search_memories'])
   assert.equal(catalog.tools.find(tool => tool.name === 'get_memory').inputSchema.properties.id.minLength, 1)
   assert.deepEqual(await b.client.listTools(), catalog)
 
@@ -223,6 +223,7 @@ test('HTTPS sessions share a catalog and enforce access on every request', async
     ['POST', 'tools/list'],
     ['POST', 'tools/call', { name: 'save_memory', arguments: { content: marker + '-denied' } }],
     ['POST', 'tools/call', { name: 'get_memory', arguments: { id } }],
+    ['POST', 'tools/call', { name: 'search_memories', arguments: { query: marker } }],
     ['GET'],
     ['DELETE']
   ]
@@ -323,5 +324,88 @@ test('an obstructed journal fails reads and readiness', async t => {
   const read = await client.callTool({ name: 'get_memory', arguments: { id } })
   assert.equal(read.isError, true)
   assert.equal(read.content[0].text, 'Read failed')
+  const failed = await client.callTool({ name: 'search_memories', arguments: { query: marker } })
+  assert.equal(failed.isError, true)
+  assert.equal(failed.content[0].text, 'Read failed')
+  assert.equal(failed.structuredContent, undefined)
   assert.equal((await fetch(new URL('/healthz', endpoint))).status, 503)
+})
+
+function search(client, query, limit) {
+  return tool(client, 'search_memories', { query, limit })
+}
+
+test('a second session can refine a miss and read the original by keyword alone', async t => {
+  const { endpoint } = await behindHttps(t)
+  const a = await connect(t, endpoint, 'a')
+  const b = await connect(t, endpoint, 'b')
+  const content = 'Rental kitchen — stovetop only.'
+  const saved = await tool(a.client, 'save_memory', { content })
+  assert.deepEqual(await search(b.client, 'oven'), { matches: [], has_more: false })
+  const result = await search(b.client, 'rental')
+  assert.deepEqual(result, { matches: [{ ...saved, preview: content }], has_more: false })
+  const { id } = result.matches[0]
+  assert.deepEqual(await tool(b.client, 'get_memory', { id }), { ...saved, content })
+})
+
+test('search requires every whole word and preserves accents across scripts', async t => {
+  const { endpoint } = await behindHttps(t)
+  const a = await connect(t, endpoint, 'a')
+  const b = await connect(t, endpoint, 'b')
+  const saved = []
+  for (const content of ['window-seat', 'Seat preference, window', 'window seats', 'Seattle window',
+    'seat', 'window', 'café。窓、КУХНЯ ٤٢', 'cafe\u0301']) {
+    saved.push(await tool(a.client, 'save_memory', { content }))
+  }
+  for (const [query, expected] of [
+    ['SEAT window', [0, 1]], ['window—SEAT,seat', [0, 1]], ['CAFÉ', [6]],
+    ['cafe', []], ['кухня\t٤٢，窓', [6]], ['٤', []]
+  ]) {
+    const { matches } = await search(b.client, query)
+    assert.deepEqual(matches.map(m => m.id).sort(), expected.map(i => saved[i].id).sort())
+  }
+  for (const query of ['', ' \n ', '...！？']) {
+    const result = await b.client.callTool({ name: 'search_memories', arguments: { query } })
+    assert.equal(result.isError, true)
+  }
+})
+
+test('search limits apply only to matches, newest first', async t => {
+  const { endpoint } = await behindHttps(t)
+  const a = await connect(t, endpoint, 'a')
+  const b = await connect(t, endpoint, 'b')
+  const saved = []
+  for (let i = 0; i < 51; i++) {
+    const content = i < 10 ? 'ticket exact' : 'ticket'
+    const record = await tool(a.client, 'save_memory', { content })
+    if (saved.length) assert.ok(record.saved_at > saved[0].saved_at)
+    saved.unshift({ ...record, preview: content })
+    await delay(2)
+  }
+  await tool(a.client, 'save_memory', { content: 'tickets' })
+  for (const limit of [undefined, 1, 25, 50]) {
+    assert.deepEqual(await search(b.client, 'ticket', limit), {
+      matches: saved.slice(0, limit ?? 10), has_more: true
+    })
+  }
+  assert.deepEqual(await search(b.client, 'exact'), { matches: saved.slice(-10), has_more: false })
+  for (const limit of [0, 51, -1, 1.5, '2', null]) {
+    const result = await b.client.callTool({ name: 'search_memories', arguments: { query: 'ticket', limit } })
+    assert.equal(result.isError, true)
+  }
+})
+
+test('search looks past 500 Unicode characters and truncates only the preview', async t => {
+  const { endpoint } = await behindHttps(t)
+  const a = await connect(t, endpoint, 'a')
+  const b = await connect(t, endpoint, 'b')
+  const prefix = 'exact ' + '窓🛫'.repeat(247)
+  const exact = await tool(a.client, 'save_memory', { content: prefix })
+  assert.deepEqual((await search(b.client, 'exact')).matches, [{ ...exact, preview: prefix }])
+  const content = prefix + ' beyond ' + '🛫'.repeat(12)
+  const saved = await tool(a.client, 'save_memory', { content })
+  const { matches } = await search(b.client, 'beyond')
+  assert.deepEqual(matches, [{ ...saved, preview: prefix + '[truncated 20 chars more]' }])
+  const original = await tool(b.client, 'get_memory', { id: matches[0].id })
+  assert.deepEqual(original, { ...saved, content })
 })

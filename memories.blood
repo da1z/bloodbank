@@ -18,6 +18,7 @@ fn Storage.call_tool(storage: Storage, call: mcp.Tool.Call) -> mcp.Tool.Result
 {
     let invalid = mcp.Tool.Result.error("Invalid memory arguments")
     let args = call.decode<std.json.Value>() ?? return invalid
+    if call.name == "search_memories" { return storage.search(args) }
     let .Object { keys, values } = move args else { return invalid }
     if keys.len() != 1 { return invalid }
     let .Str { value } = values[0] else { return invalid }
