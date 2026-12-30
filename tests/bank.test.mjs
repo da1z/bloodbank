@@ -96,14 +96,18 @@ async function listen(server) {
   return server.address().port
 }
 
-async function start(t, host = 'localhost', dir = join(directory(t), 'data')) {
+async function start(t, host = 'localhost', dir = join(directory(t), 'data'), limitFileSize = false) {
   mkdirSync(dir, { recursive: true })
   const socket = createServer()
   const port = await listen(socket)
   socket.close()
   await once(socket, 'close')
 
-  const child = spawn(binary, [], {
+  // Make database growth fail at publication, without filling the host filesystem.
+  const command = limitFileSize
+    ? ['/bin/bash', ['-c', 'trap "" XFSZ; ulimit -f 64 || exit 1; exec "$0"', binary]]
+    : [binary, []]
+  const child = spawn(...command, {
     env: { ...testEnv, BLOODBANK_DATA_DIR: dir, PORT: String(port), BLOODBANK_HOST: host }
   })
   let logs = ''
@@ -156,7 +160,7 @@ test('readiness fails if the database is replaced on the same volume', async t =
 })
 
 // Terminate TLS outside Blood. Only the private hop uses plain HTTP.
-async function behindHttps(t, dir) {
+async function behindHttps(t, dir, limitFileSize) {
   const keyPath = join(directory(t), 'key.pem')
   const cert = execFileSync('openssl', [
     'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-keyout', keyPath,
@@ -178,7 +182,7 @@ async function behindHttps(t, dir) {
     proxy.close()
     proxy.closeAllConnections()
   })
-  const bank = await start(t, host, dir)
+  const bank = await start(t, host, dir, limitFileSize)
   return { ...bank, endpoint: new URL(`https://${host}/mcp`) }
 }
 
@@ -201,6 +205,7 @@ test('HTTPS sessions share a catalog and enforce access on every request', async
   assert.notEqual(a.transport.sessionId, b.transport.sessionId)
   const catalog = await a.client.listTools()
   assert.deepEqual(catalog.tools.map(tool => tool.name).sort(), ['get_memory', 'save_memory'])
+  assert.equal(catalog.tools.find(tool => tool.name === 'get_memory').inputSchema.properties.id.minLength, 1)
   assert.deepEqual(await b.client.listTools(), catalog)
 
   const { id } = await tool(a.client, 'save_memory', { content: marker })
@@ -289,7 +294,32 @@ test('independent sessions exchange immutable memories across abrupt restart', a
   }
 })
 
-test('failed commit and failed read return errors instead of success or a miss', async t => {
+// Use the same payload with and without the file-size limit.
+const largeContent = marker.repeat(4096)
+
+test('a saved ID is a normal miss in a fresh bank', async t => {
+  const first = await behindHttps(t)
+  const a = await connect(t, first.endpoint, 'a')
+  const { id } = await tool(a.client, 'save_memory', { content: largeContent })
+  const second = await behindHttps(t)
+  const b = await connect(t, second.endpoint, 'b')
+  const miss = await b.client.callTool({ name: 'get_memory', arguments: { id } })
+  assert.equal(miss.isError, true)
+  assert.equal(miss.content[0].text, 'Memory not found')
+})
+
+test('a failed commit never returns a saved ID', async t => {
+  const { endpoint } = await behindHttps(t, undefined, true)
+  const { client } = await connect(t, endpoint, 'a')
+  const result = await client.callTool({
+    name: 'save_memory', arguments: { content: largeContent }
+  })
+  assert.equal(result.isError, true)
+  assert.equal(result.content[0].text, 'Save failed')
+  assert.equal(result.structuredContent, undefined)
+})
+
+test('an obstructed journal causes errors instead of success or a miss', async t => {
   const { endpoint, dir } = await behindHttps(t)
   const { client } = await connect(t, endpoint, 'a')
   const { id } = await tool(client, 'save_memory', { content: marker })

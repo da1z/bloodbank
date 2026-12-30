@@ -1,6 +1,6 @@
 # Bloodbank
 
-Bloodbank is a private memory bank for your AI assistants. Tell one assistant what you’d like it to remember, then let another pick up where you left off. You choose what to save and how long to keep it.
+Bloodbank is a private memory bank for your AI assistants. One assistant can save a useful detail so another can pick up where you left off.
 
 **Still in development.** The examples below show how Bloodbank will work. Connected agents can save permanent memories and read them by ID. Search, expiration, forgetting and one-click installation are planned. [Follow progress on GitHub](https://github.com/da1z/bloodbank/issues?q=is%3Aissue%20is%3Aopen%20label%3Abloodbank-v1).
 
@@ -29,7 +29,7 @@ An assistant can search your saved notes by keyword or look up a specific memory
 
 ## Who can see my memories?
 
-You’ll run your own copy of Bloodbank. It stores the notes you ask an assistant to save. It won’t automatically import your chat history.
+Before you connect an assistant, check its tool permissions. It can save details on its own initiative or when you ask. Your client controls whether you see an approval prompt. Bloodbank does not automatically import chat history.
 
 **Every assistant you connect can read and add memories across the whole bank.** Only connect services you trust with everything you save. Your access token works like a password. Keep it in the app’s connection settings and out of your chats.
 
@@ -73,7 +73,7 @@ Check `GET /healthz` for HTTP 200. The process exits on invalid startup configur
 
 ### Verify the connection
 
-With Node.js 24.5 or later and OpenSSL on the PATH, run the following after building. The suite sets `BLOODBANK_TEST_STORAGE=1` to allow ordinary temporary directories on a loopback listener. Leave this unset for real banks. Tests use synthetic credentials and a local HTTPS proxy. All cleartext traffic stays on loopback.
+With Node.js 24.5 or later, OpenSSL on the PATH and Bash at `/bin/bash` for the file-size limit test, run the following after building. The suite sets `BLOODBANK_TEST_STORAGE=1` to allow ordinary temporary directories on a loopback listener. Leave this unset for real banks. Tests use synthetic credentials and a local HTTPS proxy. All cleartext traffic stays on loopback.
 
 ```sh
 npm ci --prefix tests
