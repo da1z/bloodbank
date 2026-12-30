@@ -65,7 +65,7 @@ Run one instance of `./bloodbank` behind a host-managed HTTPS reverse proxy. Kee
 | --- | --- |
 | `BLOODBANK_TOKEN` | Required. Generate a new random token for each installation, such as 32 random bytes encoded as hex. Supply it through the host’s secret settings. |
 | `BLOODBANK_HOST` | Required. Public hostname with any non-default port, without scheme or path. For example, `bank.example.org`. |
-| `BLOODBANK_DATA_DIR` | Existing private, writable persistent directory. The default `/data` must be on a separate filesystem from the container root. For a custom path, the operator must ensure persistence. Keep the database and its sidecars together. |
+| `BLOODBANK_DATA_DIR` | Mount a private, writable persistent volume at this path (default `/data`). The service checks that its filesystem differs from its parent. Keep the database and its sidecars together. |
 | `BLOODBANK_BIND` | Defaults to `127.0.0.1`. Set to `0.0.0.0` only on a private network behind the HTTPS proxy. |
 | `PORT` | Internal HTTP port, default `8080`. |
 
@@ -73,7 +73,7 @@ Check `GET /healthz` for HTTP 200. The process exits on invalid startup configur
 
 ### Verify the connection
 
-With Node.js 24 and OpenSSL on the PATH, run the following after building. The suite uses temporary directories, synthetic credentials and a local HTTPS proxy. All cleartext traffic stays on loopback.
+With Node.js 24.5 or later and OpenSSL on the PATH, run the following after building. The suite sets `BLOODBANK_TEST_STORAGE=1` to allow ordinary temporary directories on a loopback listener. Leave this unset for real banks. Tests use synthetic credentials and a local HTTPS proxy. All cleartext traffic stays on loopback.
 
 ```sh
 npm ci --prefix tests

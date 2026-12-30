@@ -33,9 +33,19 @@ function checkPrivacy(text) {
   }
 }
 
+function environment(dir, credential, options) {
+  return {
+    BLOODBANK_HOST: 'localhost',
+    BLOODBANK_DATA_DIR: dir,
+    BLOODBANK_TOKEN: credential,
+    BLOODBANK_TEST_STORAGE: '1',
+    ...options
+  }
+}
+
 function rejectsStartup(dir, credential, options = {}) {
   const run = spawnSync(binary, {
-    env: { BLOODBANK_HOST: 'localhost', BLOODBANK_DATA_DIR: dir, BLOODBANK_TOKEN: credential, ...options },
+    env: environment(dir, credential, options),
     timeout: 5000
   })
   assert.ifError(run.error)
@@ -47,15 +57,25 @@ test('startup fails without a usable credential', t => {
   for (const value of [undefined, '', '   ', 'two words']) rejectsStartup(directory(t), value)
 })
 
-test('startup fails without writable storage', t => {
-  const dir = directory(t)
-  rejectsStartup(join(dir, 'missing'), token)
+async function readOnly(dir, run) {
   chmodSync(dir, 0o500)
   try {
-    rejectsStartup(dir, token)
+    await run()
   } finally {
     chmodSync(dir, 0o700)
   }
+}
+
+test('startup fails without writable storage', async t => {
+  const dir = directory(t)
+  rejectsStartup(join(dir, 'missing'), token)
+  await readOnly(dir, () => rejectsStartup(dir, token))
+})
+
+test('a plain directory cannot substitute for a mounted volume', t => {
+  const dir = directory(t)
+  rejectsStartup(dir + '/', token, { BLOODBANK_TEST_STORAGE: undefined })
+  rejectsStartup(dir, token, { BLOODBANK_BIND: '0.0.0.0' })
 })
 
 const loopback = '127.0.0.1'
@@ -67,7 +87,7 @@ async function listen(server) {
 }
 
 async function start(t, host = 'localhost') {
-  const root = directory(t)
+  const root = mkdtempSync(join(tmpdir(), 'bloodbank-'))
   const dir = join(root, 'data')
   mkdirSync(dir)
   const socket = createServer()
@@ -76,7 +96,7 @@ async function start(t, host = 'localhost') {
   await once(socket, 'close')
 
   const child = spawn(binary, [], {
-    env: { PORT: String(port), BLOODBANK_HOST: host, BLOODBANK_TOKEN: token, BLOODBANK_DATA_DIR: dir }
+    env: environment(dir, token, { PORT: String(port), BLOODBANK_HOST: host })
   })
   let logs = ''
   child.stdout.on('data', data => { logs += data })
@@ -85,6 +105,7 @@ async function start(t, host = 'localhost') {
   t.after(async () => {
     child.kill()
     await closed
+    rmSync(root, { recursive: true, force: true })
     checkPrivacy(logs)
   })
 
@@ -104,15 +125,12 @@ async function start(t, host = 'localhost') {
 
 test('storage loss stops readiness and authenticated requests', async t => {
   const { url, dir } = await start(t)
-  chmodSync(dir, 0o500)
-  try {
+  await readOnly(dir, async () => {
     const auth = { Authorization: 'Bearer ' + token }
     assert.equal((await fetch(url + '/healthz')).status, 503)
     assert.equal((await fetch(url + '/mcp', { headers: auth })).status, 503)
     assert.equal((await fetch(url + '/mcp')).status, 401)
-  } finally {
-    chmodSync(dir, 0o700)
-  }
+  })
   assert.equal((await fetch(url + '/healthz')).status, 200)
   renameSync(dir, dir + '-old')
   for (const replaced of [false, true]) {
@@ -121,6 +139,14 @@ test('storage loss stops readiness and authenticated requests', async t => {
     assert.equal(res.status, 503)
     assert.equal(await res.text(), 'unavailable\n')
   }
+})
+
+test('readiness fails if the database is replaced on the same volume', async t => {
+  const { url, dir } = await start(t)
+  const file = join(dir, 'bank.sqlite')
+  rmSync(file, { force: true })
+  mkdirSync(file)
+  assert.equal((await fetch(url + '/healthz')).status, 503)
 })
 
 // Terminate TLS outside Blood. Only the private hop uses plain HTTP.
@@ -201,6 +227,7 @@ test('each MCP request checks the token and origin before using a session', asyn
     'Mcp-Session-Id': transport.sessionId,
     'MCP-Protocol-Version': transport.protocolVersion
   }
+  const jsonHeaders = { Accept: 'application/json, text/event-stream', 'Content-Type': 'application/json' }
   const init = { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'agent-a', version: '1' } }
   const call = { name: 'save_memory', arguments: { content: marker } }
   const requests = [
@@ -221,7 +248,7 @@ test('each MCP request checks the token and origin before using a session', asyn
       [token, 'http://' + endpoint.host, 403]
     ]) {
       const headers = {
-        Accept: 'application/json, text/event-stream', 'Content-Type': 'application/json',
+        ...jsonHeaders,
         Origin: origin, ...(rpc === 'initialize' ? {} : session)
       }
       if (authorization) headers.Authorization = 'Bearer ' + authorization
@@ -233,8 +260,7 @@ test('each MCP request checks the token and origin before using a session', asyn
   }
   const rejected = await fetch(endpoint, {
     method: 'POST',
-    headers: { ...session, Authorization: 'Bearer ' + token,
-      Accept: 'application/json, text/event-stream', 'Content-Type': 'application/json' },
+    headers: { ...jsonHeaders, ...session, Authorization: 'Bearer ' + token },
     body: JSON.stringify({ jsonrpc: '2.0', method: 'tools/call', id: 8, params: call })
   })
   assert.equal(rejected.status, 200)

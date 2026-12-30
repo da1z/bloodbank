@@ -1,5 +1,7 @@
 namespace bloodbank
 
+priv const HEALTH: u32 = 1
+
 priv fn authorized(req: http.Request, token: str) -> bool {
     let .Some(supplied) = req.bearer() else { return false }
     defer std.text.zeroize(mut supplied)
@@ -49,12 +51,12 @@ layer Bank(storage: Storage, token: str, move server: mcp.http.Server): http.App
     let sessions: std.sync.Shared<std.sync.Mutex<mcp.http.Server>> = std.sync.Shared.new_mutex(move server)
 
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
-        b.add(.Get, "/healthz", 1)?
+        b.add(.Get, "/healthz", HEALTH)?
         mcp.http.register_routes(mut b, "/mcp", 2, 3, 4)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
-        if req.route_id == 1 {
+        if req.route_id == HEALTH {
             if storage.writable() { return http.Response.text(200, "ready\n") }
             return http.Response.text(503, "unavailable\n")
         }

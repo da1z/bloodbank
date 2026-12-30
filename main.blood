@@ -44,14 +44,16 @@ pub fn main() -> u8 {
             return 1
         }
         let dir = std.sys.Env.var("BLOODBANK_DATA_DIR") ?? "/data"
-        let .Some(storage) = Storage.open(move dir) else {
-            std.sys.Stdio.eprintln("A writable bank directory is required.")
-            return 1
+        let test_storage = std.sys.Env.var("BLOODBANK_TEST_STORAGE") == .Some("1")
+        if test_storage && bind.addr != http.LOOPBACK { return 1 }
+        let storage = Storage.open(dir, test_storage) catch {
+            _ => {
+                std.sys.Stdio.eprintln("A writable bank volume is required.")
+                return 1
+            }
         }
-        let key = std.crypto.SipKey.random() ?? return 1
-        let path = std.path.join(storage.dir, "bank.sqlite")
-        let db = bsqlite.Database.open_writer_with_key(path, storage.dir, key) ?? return 1
-        defer bsqlite.Database.close(move db)
+        defer Storage.close(move storage)
+        if !storage.writable() { return 1 }
         let server = new_server(bind.host) ?? return 1
         let options = http.ServeOptions { addr: bind.addr, config: server.http_config() }
         provide { Bank(storage, token, move server) } {
