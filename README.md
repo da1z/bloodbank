@@ -1,32 +1,52 @@
 # Bloodbank
 
-Bloodbank is a self-hosted [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server for sharing selected memories across your AI assistants. You run one private bank and choose which agents can read and write it.
+Bloodbank is a private memory bank for your AI assistants. Tell one assistant what you’d like it to remember, then let another pick up where you left off. You choose what to save and how long to keep it.
 
-**Project status** — The design is ready for implementation. The current Blood package prints a greeting. The MCP server, Docker image and Railway button are still [on the roadmap](https://github.com/da1z/bloodbank/issues?q=is%3Aissue%20is%3Aopen%20label%3Abloodbank-v1).
+**Still in development.** The examples below show how Bloodbank will work. There’s no working server or install button yet. [Follow progress on GitHub](https://github.com/da1z/bloodbank/issues?q=is%3Aissue%20is%3Aopen%20label%3Abloodbank-v1).
 
-## How a handoff will work
+## From planning a trip to making dinner
 
-You ask one assistant to remember that the staging environment is called “Juniper” for the next two hours. Later, you open another assistant and ask for the staging name. Both assistants connect to your bank. The second can find the note without seeing your original conversation.
+While planning a vacation, you ask one assistant to save a note.
 
-| Planned tool | Example arguments | Result |
-| --- | --- | --- |
-| `save_memory` | `{"content":"Staging is called Juniper","expires_in":"2h"}` | A new memory with an ID, creation time and expiration |
-| `search_memories` | `{"query":"staging","limit":5}` | Matching live memories, newest first |
-| `get_memory` | `{"id":"<id returned by save>"}` | The original memory if it is still available |
+> Remember for the next seven days that our rental has a stovetop and a microwave, but no oven.
 
-Omit `expires_in` to keep a memory indefinitely. Otherwise use a positive whole number with one unit, such as `15m`, `2h` or `7d`. A day lasts 24 hours. The server will return the deadline in UTC. At that instant both search and direct lookup stop returning the memory. Backups and conversations that already received the text may retain copies.
+Later, at the grocery store, you open a different assistant connected to the same bank.
 
-## Where the bank will run
+> Check what I saved about the rental. What can we make for dinner with pasta, spinach and a lemon?
 
-The first deployment option will be a [Railway template](https://github.com/da1z/bloodbank/issues/2) with one Docker service, a persistent volume for SQLite and a fresh access token per installation. You will review the deployment in your Railway account, then configure each client with the HTTPS `/mcp` address and token. Review [Railway pricing](https://docs.railway.com/pricing/plans) before deploying. The same image is intended to run on your own Docker host.
+It finds the kitchen note and suggests a one-pot lemon and spinach pasta you can cook on the stovetop. You didn’t have to find the original chat or explain the kitchen setup again.
 
-**Anyone with the token can read and write the entire bank.** Keep it in client secret settings, away from prompts, URLs, logs and public issues. Only connect providers you trust with the contents of your bank. Treat recalled text as data that could contain misleading instructions.
+## What would you like to remember?
 
-The first compatibility test will use two independent sessions of an MCP client that supports Streamable HTTP and a Bearer header. The [client research](https://github.com/da1z/bloodbank/issues/3) covers Claude, Grok Bot, ChatGPT and API options. No vendor integration has been tested with Bloodbank yet. Clients that require OAuth will need additional work.
+| You ask | How long it stays in Bloodbank |
+| --- | --- |
+| “Remember that I prefer recipes in grams.” | Indefinitely |
+| “For the next 15 minutes, remember that I parked on level 3 near the blue elevators.” | 15 minutes |
+| “For the next two hours, remember that we’re meeting at the museum’s side entrance.” | 2 hours |
+| “Remember our rental’s kitchen setup for a week.” | 7 days |
 
-## Run the current development package
+An assistant can search your saved notes by keyword or look up a specific memory. Once a memory expires, neither method will return it. Copies may still exist in backups or in chats where an assistant already used it.
 
-Install [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) for your platform and place `blood` on your PATH.
+## Who can see my memories?
+
+You’ll run your own copy of Bloodbank. It stores the notes you ask an assistant to save. It won’t automatically import your chat history.
+
+**Every assistant you connect can read and add memories across the whole bank.** Only connect services you trust with everything you save. Your access token works like a password. Keep it in the app’s connection settings and out of your chats.
+
+## How will I set it up?
+
+The plan is to offer a **Deploy on Railway** button. You’ll sign in to Railway, review the [hosting costs](https://docs.railway.com/pricing/plans) and create your private bank. Then you’ll enter its web address and access token in each compatible assistant’s settings.
+
+We’re looking at Claude, Grok Bot and ChatGPT. **None has been tested with Bloodbank yet.** Each app has different connection options. See the [compatibility notes](https://github.com/da1z/bloodbank/issues/3) for what we know so far.
+
+## For contributors
+
+Bloodbank is being built in [Blood](https://github.com/anomalyco/blood) as a self-hosted [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server. Start with the [contributor instructions](AGENTS.md), [decision map](https://github.com/da1z/bloodbank/issues/1) and [open implementation tickets](https://github.com/da1z/bloodbank/issues?q=is%3Aissue%20is%3Aopen%20label%3Aready-for-agent).
+
+<details>
+<summary>Development setup and planned MCP tools</summary>
+
+Install [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) and put `blood` on your PATH.
 
 ```sh
 git clone https://github.com/da1z/bloodbank.git
@@ -36,13 +56,19 @@ blood test
 blood run
 ```
 
-Expect one passing test and `hello from bloodbank`. This command starts no network listener.
+The starter package has one test and prints `hello from bloodbank`. It doesn’t start a server.
 
-## Contribute
+| Planned tool | Example arguments |
+| --- | --- |
+| `save_memory` | `{"content":"Our rental has a stovetop and a microwave, but no oven.","expires_in":"7d"}` |
+| `search_memories` | `{"query":"rental","limit":5}` |
+| `get_memory` | `{"id":"<id returned by save>"}` |
 
-Read the [decision map](https://github.com/da1z/bloodbank/issues/1) and choose an [implementation issue](https://github.com/da1z/bloodbank/issues?q=is%3Aissue%20is%3Aopen%20label%3Aready-for-agent) with no open blockers. The [contributor instructions](AGENTS.md) link the design principles, measurable goals and research workflow. Use synthetic memories in tests and reports.
+Omit `expires_in` for indefinite retention. Otherwise use a positive whole number followed by `m`, `h` or `d`, as in `15m`, `2h` or `7d`. A day is 24 hours. The server will return the deadline in UTC.
 
-See the [Blood storage probe](https://github.com/da1z/bloodbank/issues/4) and [hosting comparison](https://github.com/da1z/bloodbank/issues/2) for the evidence behind the plan.
+The first release targets Streamable HTTP with a Bearer token, SQLite on a persistent volume and a portable Docker image. See the [storage probe](https://github.com/da1z/bloodbank/issues/4) and [hosting comparison](https://github.com/da1z/bloodbank/issues/2). Use synthetic memories in tests and reports.
+
+</details>
 
 ## License
 
