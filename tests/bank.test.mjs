@@ -319,18 +319,27 @@ test('a fresh bank misses saved IDs and reports failed commits', async t => {
   assert.equal(result.structuredContent, undefined)
 })
 
-test('an obstructed journal fails reads and readiness', async t => {
-  const { endpoint, dir } = await behindHttps(t)
-  const { client } = await connect(t, endpoint, 'a')
-  const { id } = await tool(client, 'save_memory', { content: marker })
-  mkdirSync(join(dir, 'bank.sqlite-journal'))
-  for (const [name, args] of [['get_memory', { id }], ['search_memories', { query: marker }]]) {
-    const result = await client.callTool({ name, arguments: args })
+test('an obstructed journal fails reads, removal and readiness without losing either save', async t => {
+  const { a, b, bank } = await searchSessions(t)
+  const original = await tool(a.client, 'save_memory', { content: 'window seat' })
+  const replacement = await tool(b.client, 'save_memory', { content: 'aisle seat' })
+  const journal = join(bank.dir, 'bank.sqlite-journal')
+  mkdirSync(journal)
+  for (const [name, args, message] of [
+    ['get_memory', { id: original.id }, 'Read failed'],
+    ['search_memories', { query: 'seat' }, 'Read failed'],
+    ['forget_memory', { id: original.id }, 'Forget failed']
+  ]) {
+    const result = await b.client.callTool({ name, arguments: args })
     assert.equal(result.isError, true)
-    assert.equal(result.content[0].text, 'Read failed')
+    assert.equal(result.content[0].text, message)
     assert.equal(result.structuredContent, undefined)
   }
-  assert.equal((await fetch(new URL('/healthz', endpoint))).status, 503)
+  assert.equal((await fetch(new URL('/healthz', bank.endpoint))).status, 503)
+  rmSync(journal, { recursive: true })
+  for (const [saved, content] of [[original, 'window seat'], [replacement, 'aisle seat']]) {
+    assert.deepEqual(await tool(a.client, 'get_memory', { id: saved.id }), { ...saved, content })
+  }
 })
 
 async function searchSessions(t, options) {
@@ -344,8 +353,8 @@ function search(client, query, limit) {
   return tool(client, 'search_memories', { query, limit })
 }
 
-for (const replacement of ['aisle seat', 'window seat']) {
-  test(`forgetting one ID preserves a ${replacement === 'aisle seat' ? 'correction' : 'duplicate'} across restart`, async t => {
+for (const [scenario, replacement] of [['correction', 'aisle seat'], ['duplicate', 'window seat']]) {
+  test(`forgetting one ID preserves a ${scenario} across restart`, async t => {
     const clock = join(directory(t), 'clock')
     writeFileSync(clock, '1000')
     const { a, b, bank } = await searchSessions(t, { clock })
@@ -361,21 +370,20 @@ for (const replacement of ['aisle seat', 'window seat']) {
     }
 
     assert.deepEqual(await tool(b.client, 'forget_memory', { id: first.id }), { absent: true })
-    async function verify(sessions) {
-      for (const { client } of sessions) {
-        assert.deepEqual(await search(client, 'seat'), { matches: [kept], has_more: false })
-        const miss = await client.callTool({ name: 'get_memory', arguments: { id: first.id } })
-        assert.equal(miss.isError, true)
-        assert.equal(miss.content[0].text, 'Memory not found')
-        assert.deepEqual(await tool(client, 'get_memory', { id: second.id }), { ...second, content: replacement })
-      }
+    async function verify({ client }) {
+      assert.deepEqual(await search(client, 'seat'), { matches: [kept], has_more: false })
+      const miss = await client.callTool({ name: 'get_memory', arguments: { id: first.id } })
+      assert.equal(miss.isError, true)
+      assert.equal(miss.content[0].text, 'Memory not found')
+      assert.deepEqual(await tool(client, 'get_memory', { id: second.id }), { ...second, content: replacement })
     }
-    await verify([a, b])
+    await verify(a)
+    await verify(b)
     await bank.stop()
     const restarted = await searchSessions(t, { dir: bank.dir, clock })
-    await verify([restarted.a, restarted.b])
+    await verify(restarted.a)
     assert.deepEqual(await tool(restarted.a.client, 'forget_memory', { id: first.id }), { absent: true })
-    await verify([restarted.b])
+    await verify(restarted.b)
   })
 }
 
@@ -403,38 +411,19 @@ test('a pre-deletion backup restores the original only until its deadline', asyn
   assert.deepEqual((await search(restored.a.client, 'seat')).matches, [kept])
   const miss = await restored.b.client.callTool({ name: 'get_memory', arguments: { id: original.id } })
   assert.equal(miss.content[0].text, 'Memory not found')
+  assert.deepEqual(await tool(restored.b.client, 'forget_memory', { id: original.id }), { absent: true })
 })
 
-test('forget rejects malformed requests and safely retries absent IDs', async t => {
-  const clock = join(directory(t), 'clock')
-  writeFileSync(clock, '1000')
-  const { a, b } = await searchSessions(t, { clock })
-  const { id } = await tool(a.client, 'save_memory', { content: marker, expires_in: '1m' })
+test('forget rejects malformed requests and accepts an unknown ID', async t => {
+  const { a, b } = await searchSessions(t)
+  const { id } = await tool(a.client, 'save_memory', { content: marker })
   for (const args of [{}, { id: null }, { id: 1 }, { id: '' }, { id: id.slice(1) },
     { id: id + '0' }, { id: 'g'.repeat(32) }, { id: 'A'.repeat(32) }, { id, approve: true }]) {
     const result = await b.client.callTool({ name: 'forget_memory', arguments: args })
     assert.equal(result.isError, true)
   }
   assert.ok((await tool(a.client, 'get_memory', { id })).content === marker)
-  writeFileSync(clock, '61000')
-  for (const target of [id, id, '0'.repeat(32)]) {
-    assert.deepEqual(await tool(b.client, 'forget_memory', { id: target }), { absent: true })
-  }
-})
-
-test('a failed removal leaves the replacement and original readable', async t => {
-  const { a, b, bank } = await searchSessions(t)
-  const original = await tool(a.client, 'save_memory', { content: 'window seat' })
-  const replacement = await tool(b.client, 'save_memory', { content: 'aisle seat' })
-  const journal = join(bank.dir, 'bank.sqlite-journal')
-  mkdirSync(journal)
-  const result = await b.client.callTool({ name: 'forget_memory', arguments: { id: original.id } })
-  assert.equal(result.isError, true)
-  assert.equal(result.structuredContent, undefined)
-  rmSync(journal, { recursive: true })
-  for (const [saved, content] of [[original, 'window seat'], [replacement, 'aisle seat']]) {
-    assert.deepEqual(await tool(a.client, 'get_memory', { id: saved.id }), { ...saved, content })
-  }
+  assert.deepEqual(await tool(b.client, 'forget_memory', { id: '0'.repeat(32) }), { absent: true })
 })
 
 test('search requires every whole word and preserves accents across scripts', async t => {
