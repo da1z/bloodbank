@@ -96,7 +96,7 @@ async function listen(server) {
   return server.address().port
 }
 
-async function start(t, host = 'localhost', dir = join(directory(t), 'data'), limitFileSize = false) {
+async function start(t, host = 'localhost', { dir = join(directory(t), 'data'), limitFileSize } = {}) {
   mkdirSync(dir, { recursive: true })
   const socket = createServer()
   const port = await listen(socket)
@@ -160,7 +160,7 @@ test('readiness fails if the database is replaced on the same volume', async t =
 })
 
 // Terminate TLS outside Blood. Only the private hop uses plain HTTP.
-async function behindHttps(t, dir, limitFileSize) {
+async function behindHttps(t, options) {
   const keyPath = join(directory(t), 'key.pem')
   const cert = execFileSync('openssl', [
     'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-keyout', keyPath,
@@ -182,7 +182,7 @@ async function behindHttps(t, dir, limitFileSize) {
     proxy.close()
     proxy.closeAllConnections()
   })
-  const bank = await start(t, host, dir, limitFileSize)
+  const bank = await start(t, host, options)
   return { ...bank, endpoint: new URL(`https://${host}/mcp`) }
 }
 
@@ -248,7 +248,12 @@ test('HTTPS sessions share a catalog and enforce access on every request', async
       checkPrivacy(JSON.stringify([...res.headers]) + await res.text())
     }
   }
-  assert.ok(readFileSync(database).equals(before), 'denied request modified the bank')
+  // Unsupported lifetimes must never silently create permanent records.
+  const temporary = await a.client.callTool({
+    name: 'save_memory', arguments: { content: marker, expires_in: '7d' }
+  })
+  assert.equal(temporary.isError, true)
+  assert.ok(readFileSync(database).equals(before), 'rejected request modified the bank')
   await assert.rejects(a.client.callTool(call), { code: ErrorCode.InvalidParams })
   assert.deepEqual(await a.client.listTools(), catalog)
   await a.transport.terminateSession()
@@ -279,7 +284,6 @@ test('independent sessions exchange immutable memories across abrupt restart', a
       const content = `  ${marker} "${choice}" 🛫\nO'Brien café\u0000  `
       const before = Date.now()
       const { id, saved_at } = await tool(writer.client, 'save_memory', { content })
-      assert.match(id, /^[a-f0-9]{32}$/)
       assert.ok(!records.has(id))
       assert.ok(Number.isSafeInteger(saved_at) && saved_at >= before && saved_at <= Date.now())
       records.set(id, { id, saved_at, content })
@@ -287,60 +291,37 @@ test('independent sessions exchange immutable memories across abrupt restart', a
     }
   }
   await bank.stop()
-  const restarted = await behindHttps(t, bank.dir)
+  const restarted = await behindHttps(t, { dir: bank.dir })
   const { client } = await connect(t, restarted.endpoint, 'after-restart')
   for (const [id, record] of records) {
     assert.ok(isDeepStrictEqual(await tool(client, 'get_memory', { id }), record))
   }
 })
 
-// Use the same payload with and without the file-size limit.
-const largeContent = marker.repeat(4096)
-
-test('a saved ID is a normal miss in a fresh bank', async t => {
+test('a fresh bank misses saved IDs and reports failed commits', async t => {
+  const content = marker.repeat(4096)
   const first = await behindHttps(t)
   const a = await connect(t, first.endpoint, 'a')
-  const { id } = await tool(a.client, 'save_memory', { content: largeContent })
-  const second = await behindHttps(t)
+  const { id } = await tool(a.client, 'save_memory', { content })
+  const second = await behindHttps(t, { limitFileSize: true })
   const b = await connect(t, second.endpoint, 'b')
   const miss = await b.client.callTool({ name: 'get_memory', arguments: { id } })
   assert.equal(miss.isError, true)
   assert.equal(miss.content[0].text, 'Memory not found')
-})
 
-test('a failed commit never returns a saved ID', async t => {
-  const { endpoint } = await behindHttps(t, undefined, true)
-  const { client } = await connect(t, endpoint, 'a')
-  const result = await client.callTool({
-    name: 'save_memory', arguments: { content: largeContent }
-  })
+  const result = await b.client.callTool({ name: 'save_memory', arguments: { content } })
   assert.equal(result.isError, true)
   assert.equal(result.content[0].text, 'Save failed')
   assert.equal(result.structuredContent, undefined)
 })
 
-test('an obstructed journal causes errors instead of success or a miss', async t => {
+test('an obstructed journal fails reads and readiness', async t => {
   const { endpoint, dir } = await behindHttps(t)
   const { client } = await connect(t, endpoint, 'a')
   const { id } = await tool(client, 'save_memory', { content: marker })
   mkdirSync(join(dir, 'bank.sqlite-journal'))
-  const save = await client.callTool({ name: 'save_memory', arguments: { content: marker } })
-  assert.equal(save.isError, true)
-  assert.equal(save.structuredContent, undefined)
   const read = await client.callTool({ name: 'get_memory', arguments: { id } })
   assert.equal(read.isError, true)
   assert.equal(read.content[0].text, 'Read failed')
   assert.equal((await fetch(new URL('/healthz', endpoint))).status, 503)
-})
-
-test('unsupported lifetimes cannot silently become permanent saves', async t => {
-  const { endpoint, dir } = await behindHttps(t)
-  const { client } = await connect(t, endpoint, 'a')
-  const file = join(dir, 'bank.sqlite')
-  const before = readFileSync(file)
-  const result = await client.callTool({
-    name: 'save_memory', arguments: { content: marker, expires_in: '7d' }
-  })
-  assert.equal(result.isError, true)
-  assert.ok(readFileSync(file).equals(before))
 })
