@@ -5,7 +5,7 @@ linear struct Storage {
     dir_id: std.sys.FileId
     path: str
     file_id: std.sys.FileId
-    writer: bsqlite.Database
+    writer: std.sync.Mutex<bsqlite.Database>
 }
 
 @derive(Copy)
@@ -24,19 +24,18 @@ fn Storage.open(directory: str, test_storage: bool) -> Storage
     }
     let dir_id = stat.file_id() ?? fail Unavailable {}
     let path = std.path.join(dir, "bank.sqlite")
-    let fresh = !std.sys.Fs.exists(path)?
     let key = std.crypto.SipKey.random()?
     let writer = bsqlite.Database.open_writer_with_key(path, dir, key)?
     errdefer bsqlite.Database.close(move writer)
     // bsqlite defers file creation until the first committed change.
-    if fresh { let _ = writer.exec("PRAGMA user_version = 1")? }
+    let _ = writer.exec("CREATE TABLE IF NOT EXISTS memories (id TEXT PRIMARY KEY, content TEXT NOT NULL, saved_at INTEGER NOT NULL)")?
     let file_id = std.sys.Fs.stat(path)?.file_id() ?? fail Unavailable {}
-    Storage { dir, dir_id, path, file_id, writer }
+    Storage { dir, dir_id, path, file_id, writer: std.sync.Mutex.new(move writer) }
 }
 
 fn Storage.close(move storage: Storage) needs { std.sys.Fs } {
     let Storage { writer, .. } = move storage
-    bsqlite.Database.close(move writer)
+    bsqlite.Database.close(std.sync.Mutex.into_inner(move writer))
 }
 
 fn Storage.writable(storage: Storage) -> bool needs { std.sys.Fs, std.sys.Random } {
@@ -57,4 +56,11 @@ fn Storage.writable(storage: Storage) -> bool needs { std.sys.Fs, std.sys.Random
         std.sys.Fs.sync(fd, .Ordered)?
     }
     probe.is_ok()
+}
+
+fn Storage.ready(storage: Storage) -> bool needs { std.sys.Fs, std.sys.Random } {
+    if !storage.writable() { return false }
+    storage.writer.with { mut db =>
+        (try db.query("SELECT id, content, saved_at FROM memories LIMIT 0")).is_ok()
+    }
 }

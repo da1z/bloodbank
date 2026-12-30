@@ -1,0 +1,48 @@
+namespace bloodbank
+
+@derive(std.Json)
+struct Saved {
+    id: str
+    saved_at: i64
+}
+
+@derive(std.Json)
+struct Memory {
+    id: str
+    content: str
+    saved_at: i64
+}
+
+fn Storage.call_tool(storage: Storage, call: mcp.Tool.Call) -> mcp.Tool.Result
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random }
+{
+    let invalid = mcp.Tool.Result.error("Invalid memory arguments")
+    let args = call.decode<std.json.Value>() ?? return invalid
+    let .Object { keys, values } = move args else { return invalid }
+    if keys.len() != 1 { return invalid }
+    let .Str { value } = values[0] else { return invalid }
+    if value.is_empty() { return invalid }
+    if call.name == "save_memory" && keys[0] == "content" {
+        let nonce = std.sys.Random.bytes(16) ?? return mcp.Tool.Result.error("Save failed")
+        let id = std.enc.hex_str(nonce)
+        let saved_at = std.sys.Clock.wall().ns / 1_000_000
+        let changed = storage.writer.with { mut db =>
+            db.exec_params("INSERT INTO memories (id, content, saved_at) VALUES (?, ?, ?)",
+                [bsqlite.OwnedVal.text(id), bsqlite.OwnedVal.text(value), .Int(saved_at)]) ?? 0
+        }
+        if changed != 1 { return mcp.Tool.Result.error("Save failed") }
+        return mcp.Tool.Result.structured(Saved { id, saved_at }) ?? mcp.Tool.Result.error("Response failed")
+    }
+    if call.name == "get_memory" && keys[0] == "id" {
+        let failed = mcp.Tool.Result.error("Read failed")
+        let rows = storage.writer.with { mut db =>
+            try db.query_params("SELECT content, saved_at FROM memories WHERE id = ?", [bsqlite.OwnedVal.text(value)])
+        }
+        let .Ok(rows) = move rows else { return failed }
+        if rows.is_empty() { return mcp.Tool.Result.error("Memory not found") }
+        let content = rows.rows[0].vals[0].as_str() ?? return failed
+        let saved_at = rows.rows[0].vals[1].as_i64() ?? return failed
+        return mcp.Tool.Result.structured(Memory { id: value.clone(), content, saved_at }) ?? failed
+    }
+    invalid
+}

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { isDeepStrictEqual } from 'node:util'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, readFileSync } from 'node:fs'
@@ -95,10 +96,8 @@ async function listen(server) {
   return server.address().port
 }
 
-async function start(t, host = 'localhost') {
-  const root = mkdtempSync(join(tmpdir(), 'bloodbank-'))
-  const dir = join(root, 'data')
-  mkdirSync(dir)
+async function start(t, host = 'localhost', dir = join(directory(t), 'data')) {
+  mkdirSync(dir, { recursive: true })
   const socket = createServer()
   const port = await listen(socket)
   socket.close()
@@ -114,7 +113,6 @@ async function start(t, host = 'localhost') {
   t.after(async () => {
     child.kill()
     await closed
-    rmSync(root, { recursive: true, force: true })
     checkPrivacy(logs)
   })
 
@@ -125,7 +123,7 @@ async function start(t, host = 'localhost') {
     if (res) {
       assert.equal(res.status, 200)
       assert.equal(await res.text(), 'ready\n')
-      return { url, dir, port }
+      return { url, dir, port, stop: async () => { child.kill('SIGKILL'); await closed } }
     }
     await delay(50)
   }
@@ -158,7 +156,7 @@ test('readiness fails if the database is replaced on the same volume', async t =
 })
 
 // Terminate TLS outside Blood. Only the private hop uses plain HTTP.
-async function behindHttps(t) {
+async function behindHttps(t, dir) {
   const keyPath = join(directory(t), 'key.pem')
   const cert = execFileSync('openssl', [
     'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-keyout', keyPath,
@@ -180,8 +178,8 @@ async function behindHttps(t) {
     proxy.close()
     proxy.closeAllConnections()
   })
-  const bank = await start(t, host)
-  return new URL(`https://${host}/mcp`)
+  const bank = await start(t, host, dir)
+  return { ...bank, endpoint: new URL(`https://${host}/mcp`) }
 }
 
 async function connect(t, endpoint, name) {
@@ -197,14 +195,17 @@ async function connect(t, endpoint, name) {
 }
 
 test('HTTPS sessions share a catalog and enforce access on every request', async t => {
-  const endpoint = await behindHttps(t)
+  const { endpoint, dir } = await behindHttps(t)
   const a = await connect(t, endpoint, 'agent-a')
   const b = await connect(t, endpoint, 'agent-b')
   assert.notEqual(a.transport.sessionId, b.transport.sessionId)
   const catalog = await a.client.listTools()
-  assert.deepEqual(catalog.tools, [])
+  assert.deepEqual(catalog.tools.map(tool => tool.name).sort(), ['get_memory', 'save_memory'])
   assert.deepEqual(await b.client.listTools(), catalog)
 
+  const { id } = await tool(a.client, 'save_memory', { content: marker })
+  const database = join(dir, 'bank.sqlite')
+  const before = readFileSync(database)
   const session = {
     'Mcp-Session-Id': a.transport.sessionId,
     'MCP-Protocol-Version': a.transport.protocolVersion
@@ -215,7 +216,8 @@ test('HTTPS sessions share a catalog and enforce access on every request', async
     ['POST', 'initialize', init],
     ['POST', 'notifications/initialized'],
     ['POST', 'tools/list'],
-    ['POST', 'tools/call', call],
+    ['POST', 'tools/call', { name: 'save_memory', arguments: { content: marker + '-denied' } }],
+    ['POST', 'tools/call', { name: 'get_memory', arguments: { id } }],
     ['GET'],
     ['DELETE']
   ]
@@ -238,9 +240,10 @@ test('HTTPS sessions share a catalog and enforce access on every request', async
       const res = await fetch(endpoint, { method, headers, body })
       assert.equal(res.status, status, rpc ?? method)
       if (status === 401) assert.equal(res.headers.get('www-authenticate'), 'Bearer')
-      await res.body?.cancel()
+      checkPrivacy(JSON.stringify([...res.headers]) + await res.text())
     }
   }
+  assert.ok(readFileSync(database).equals(before), 'denied request modified the bank')
   await assert.rejects(a.client.callTool(call), { code: ErrorCode.InvalidParams })
   assert.deepEqual(await a.client.listTools(), catalog)
   await a.transport.terminateSession()
@@ -253,4 +256,61 @@ test('HTTPS sessions share a catalog and enforce access on every request', async
   const health = await fetch(new URL('/healthz', endpoint))
   assert.equal(health.status, 200)
   checkPrivacy(JSON.stringify([...health.headers]) + await health.text())
+})
+
+async function tool(client, name, args) {
+  const result = await client.callTool({ name, arguments: args }, undefined, { timeout: 3000 })
+  assert.ok(!result.isError)
+  return result.structuredContent
+}
+
+test('independent sessions exchange immutable memories across abrupt restart', async t => {
+  const bank = await behindHttps(t)
+  const a = await connect(t, bank.endpoint, 'a')
+  const b = await connect(t, bank.endpoint, 'b')
+  const records = new Map()
+  for (const [writer, reader] of [[a, b], [b, a]]) {
+    for (const choice of ['窓', '窓', '通路']) {
+      const content = `  ${marker} "${choice}" 🛫\nO'Brien café\u0000  `
+      const before = Date.now()
+      const { id, saved_at } = await tool(writer.client, 'save_memory', { content })
+      assert.match(id, /^[a-f0-9]{32}$/)
+      assert.ok(!records.has(id))
+      assert.ok(Number.isSafeInteger(saved_at) && saved_at >= before && saved_at <= Date.now())
+      records.set(id, { id, saved_at, content })
+      assert.ok(isDeepStrictEqual(await tool(reader.client, 'get_memory', { id }), records.get(id)))
+    }
+  }
+  await bank.stop()
+  const restarted = await behindHttps(t, bank.dir)
+  const { client } = await connect(t, restarted.endpoint, 'after-restart')
+  for (const [id, record] of records) {
+    assert.ok(isDeepStrictEqual(await tool(client, 'get_memory', { id }), record))
+  }
+})
+
+test('failed commit and failed read return errors instead of success or a miss', async t => {
+  const { endpoint, dir } = await behindHttps(t)
+  const { client } = await connect(t, endpoint, 'a')
+  const { id } = await tool(client, 'save_memory', { content: marker })
+  mkdirSync(join(dir, 'bank.sqlite-journal'))
+  const save = await client.callTool({ name: 'save_memory', arguments: { content: marker } })
+  assert.equal(save.isError, true)
+  assert.equal(save.structuredContent, undefined)
+  const read = await client.callTool({ name: 'get_memory', arguments: { id } })
+  assert.equal(read.isError, true)
+  assert.equal(read.content[0].text, 'Read failed')
+  assert.equal((await fetch(new URL('/healthz', endpoint))).status, 503)
+})
+
+test('unsupported lifetimes cannot silently become permanent saves', async t => {
+  const { endpoint, dir } = await behindHttps(t)
+  const { client } = await connect(t, endpoint, 'a')
+  const file = join(dir, 'bank.sqlite')
+  const before = readFileSync(file)
+  const result = await client.callTool({
+    name: 'save_memory', arguments: { content: marker, expires_in: '7d' }
+  })
+  assert.equal(result.isError, true)
+  assert.ok(readFileSync(file).equals(before))
 })

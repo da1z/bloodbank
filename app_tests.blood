@@ -4,9 +4,9 @@ test "MCP access checks run before dispatch" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close(move dir)?
+        let server = new_server("localhost")?
         let storage = Storage.open(dir.path(), true)?
-        defer Storage.close(move storage)
-        provide { Bank(storage, "test", new_server("localhost")?) } {
+        provide { Bank(move storage, "test", move server) } {
             let auth = "Authorization: Bearer test\r\n"
             for headers in [
                 "Authorization: Basic test",

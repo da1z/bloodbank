@@ -2,7 +2,7 @@
 
 Bloodbank is a private memory bank for your AI assistants. Tell one assistant what you’d like it to remember, then let another pick up where you left off. You choose what to save and how long to keep it.
 
-**Still in development.** The examples below show how Bloodbank will work. The server accepts private MCP connections. Memory tools and one-click installation are planned. [Follow progress on GitHub](https://github.com/da1z/bloodbank/issues?q=is%3Aissue%20is%3Aopen%20label%3Abloodbank-v1).
+**Still in development.** The examples below show how Bloodbank will work. Connected agents can save permanent memories and read them by ID. Search, expiration, forgetting and one-click installation are planned. [Follow progress on GitHub](https://github.com/da1z/bloodbank/issues?q=is%3Aissue%20is%3Aopen%20label%3Abloodbank-v1).
 
 ## From planning a trip to making dinner
 
@@ -44,7 +44,7 @@ We’re looking at Claude, Grok Bot and ChatGPT. **None has been tested with Blo
 Bloodbank is being built in [Blood](https://github.com/anomalyco/blood) as a self-hosted [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server. Start with the [contributor instructions](AGENTS.md), [decision map](https://github.com/da1z/bloodbank/issues/1) and [open implementation tickets](https://github.com/da1z/bloodbank/issues?q=is%3Aissue%20is%3Aopen%20label%3Aready-for-agent).
 
 <details>
-<summary>Development setup and planned MCP tools</summary>
+<summary>Development setup and MCP tools</summary>
 
 Install [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) and put `blood` on your PATH.
 
@@ -69,7 +69,7 @@ Run one instance of `./bloodbank` behind a host-managed HTTPS reverse proxy. Kee
 | `BLOODBANK_BIND` | Defaults to `127.0.0.1`. Set to `0.0.0.0` only on a private network behind the HTTPS proxy. |
 | `PORT` | Internal HTTP port, default `8080`. |
 
-Check `GET /healthz` for HTTP 200. The process exits on invalid startup configuration or unavailable storage. A lost or unwritable directory returns 503. Configure the client with `https://bank.example.org/mcp` using your own host. Send the token in the Bearer authorization header on every request. Keep it out of URLs, chats and logs. Clients may omit Origin or send the public HTTPS origin. Each client initializes with MCP 2025-11-25, retains its session ID and reinitializes after restart. Discovery currently returns an empty tool list.
+Check `GET /healthz` for HTTP 200. The process exits on invalid startup configuration or unavailable storage. A lost or unwritable directory returns 503. Configure the client with `https://bank.example.org/mcp` using your own host. Send the token in the Bearer authorization header on every request. Keep it out of URLs, chats and logs. Clients may omit Origin or send the public HTTPS origin. Each client initializes with MCP 2025-11-25, retains its session ID and reinitializes after restart. Discovery returns `save_memory` and `get_memory`.
 
 ### Verify the connection
 
@@ -80,15 +80,14 @@ npm ci --prefix tests
 npm test --prefix tests
 ```
 
-### Planned tools
+### Available tools
 
-| Planned tool | Example arguments |
+| Tool | Example arguments |
 | --- | --- |
-| `save_memory` | `{"content":"Our rental has a stovetop and a microwave, but no oven.","expires_in":"7d"}` |
-| `search_memories` | `{"query":"rental","limit":5}` |
+| `save_memory` | `{"content":"Our rental has a stovetop and a microwave, but no oven."}` |
 | `get_memory` | `{"id":"<id returned by save>"}` |
 
-Omit `expires_in` for indefinite retention. Otherwise use a positive whole number followed by `m`, `h` or `d`, as in `15m`, `2h` or `7d`. A day is 24 hours. The server will return the deadline in UTC.
+Each save returns a new `id` and `saved_at` in Unix milliseconds. Lookup returns those fields and the exact original `content`. Both tools return structured JSON with a text fallback. Saves are permanent. The server rejects `expires_in` until lifetime support is available.
 
 The first release targets Streamable HTTP with a Bearer token, SQLite on a persistent volume and a portable Docker image. See the [storage probe](https://github.com/da1z/bloodbank/issues/4) and [hosting comparison](https://github.com/da1z/bloodbank/issues/2). Use synthetic memories in tests and reports.
 

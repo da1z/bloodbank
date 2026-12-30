@@ -32,17 +32,19 @@ pub fn main() -> u8 {
         let dir = std.sys.Env.var("BLOODBANK_DATA_DIR") ?? "/data"
         let test_storage = std.sys.Env.var("BLOODBANK_TEST_STORAGE") == .Some("1")
         if test_storage && addr != http.LOOPBACK { return 1 }
+        let server = new_server(host) ?? return 1
         let storage = Storage.open(dir, test_storage) catch {
             _ => {
                 std.sys.Stdio.eprintln("A writable bank volume is required.")
                 return 1
             }
         }
-        defer Storage.close(move storage)
-        if !storage.writable() { return 1 }
-        let server = new_server(host) ?? return 1
+        if !storage.ready() {
+            Storage.close(move storage)
+            return 1
+        }
         let options = http.ServeOptions { addr, config: server.http_config() }
-        provide { Bank(storage, token, move server) } {
+        provide { Bank(move storage, token, move server) } {
             try {
                 http.serve_with(port, options, { _ => .Continue })?
                 0
