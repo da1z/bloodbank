@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { isDeepStrictEqual } from 'node:util'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, renameSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
 import { once } from 'node:events'
 import { request } from 'node:http'
 import { createServer as httpsServer } from 'node:https'
@@ -360,7 +360,7 @@ for (const replacement of ['aisle seat', 'window seat']) {
       assert.deepEqual(await tool(b.client, 'get_memory', { id }), { id, saved_at, content: preview })
     }
 
-    await tool(b.client, 'forget_memory', { id: first.id })
+    assert.deepEqual(await tool(b.client, 'forget_memory', { id: first.id }), { absent: true })
     async function verify(sessions) {
       for (const { client } of sessions) {
         assert.deepEqual(await search(client, 'seat'), { matches: [kept], has_more: false })
@@ -378,6 +378,32 @@ for (const replacement of ['aisle seat', 'window seat']) {
     await verify([restarted.b])
   })
 }
+
+test('a pre-deletion backup restores the original only until its deadline', async t => {
+  const clock = join(directory(t), 'clock')
+  writeFileSync(clock, '1000')
+  const { a, b, bank } = await searchSessions(t, { clock })
+  const original = await tool(a.client, 'save_memory', { content: 'window seat', expires_in: '1m' })
+  writeFileSync(clock, '2000')
+  const replacement = await tool(b.client, 'save_memory', { content: 'aisle seat' })
+  await bank.stop()
+  const backup = join(directory(t), 'backup')
+  cpSync(bank.dir, backup, { recursive: true })
+
+  const current = await searchSessions(t, { dir: bank.dir, clock })
+  await tool(current.b.client, 'forget_memory', { id: original.id })
+  const kept = { ...replacement, preview: 'aisle seat' }
+  assert.deepEqual((await search(current.a.client, 'seat')).matches, [kept])
+  await current.bank.stop()
+
+  writeFileSync(clock, '60999')
+  const restored = await searchSessions(t, { dir: backup, clock })
+  assert.deepEqual((await search(restored.a.client, 'seat')).matches, [kept, { ...original, preview: 'window seat' }])
+  writeFileSync(clock, '61000')
+  assert.deepEqual((await search(restored.a.client, 'seat')).matches, [kept])
+  const miss = await restored.b.client.callTool({ name: 'get_memory', arguments: { id: original.id } })
+  assert.equal(miss.content[0].text, 'Memory not found')
+})
 
 test('forget rejects malformed requests and safely retries absent IDs', async t => {
   const clock = join(directory(t), 'clock')
