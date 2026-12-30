@@ -282,23 +282,30 @@ async function tool(client, name, args) {
   return result.structuredContent
 }
 
+async function assertMissing(client, id) {
+  const miss = await client.callTool({ name: 'get_memory', arguments: { id } })
+  assert.equal(miss.isError, true)
+  assert.equal(miss.content[0].text, 'Memory not found')
+  assert.equal(miss.structuredContent, undefined)
+}
+
 test('rotating the shared token cuts off both sessions and preserves the bank', async t => {
   const clock = join(directory(t), 'clock')
   writeFileSync(clock, '1000')
   const { bank, a, b } = await searchSessions(t, { clock })
   const originals = []
   for (const [writer, reader, content] of [
-    [a, b, 'rotation first'], [b, a, 'rotation second']
+    [a, b, `rotation first ${marker}`], [b, a, `rotation second ${marker}`]
   ]) {
     const saved = await tool(writer.client, 'save_memory', { content })
     const record = { ...saved, content }
     originals.push(record)
-    assert.deepEqual(await tool(reader.client, 'get_memory', { id: saved.id }), record)
+    assert.ok(isDeepStrictEqual(await tool(reader.client, 'get_memory', { id: saved.id }), record))
     assert.ok((await search(reader.client, 'rotation')).matches.some(match => match.id === saved.id))
   }
 
   await a.transport.terminateSession()
-  const content = 'rotation temporary'
+  const content = `rotation temporary ${marker}`
   const temporary = await tool(b.client, 'save_memory', { content, expires_in: '1m' })
   assert.equal(temporary.expires_at, 61000)
   const returning = await connect(t, bank.endpoint, 'a')
@@ -307,7 +314,7 @@ test('rotating the shared token cuts off both sessions and preserves the bank', 
 
   const { id } = originals[0]
   const calls = [
-    ['save_memory', { content: 'rotation rejected' }],
+    ['save_memory', { content: `rotation rejected ${marker}` }],
     ['search_memories', { query: 'rotation' }],
     ['get_memory', { id }],
     ['forget_memory', { id }]
@@ -341,20 +348,18 @@ test('rotating the shared token cuts off both sessions and preserves the bank', 
   }
 
   const { client } = await connect(t, bank.endpoint, 'a', alternateToken)
-  const saved = await tool(client, 'save_memory', { content: 'rotation new' })
+  const saved = await tool(client, 'save_memory', { content: `rotation new ${marker}` })
   await assert.rejects(b.client.listTools(), { code: 401 })
   writeFileSync(clock, '60999')
-  assert.deepEqual(await tool(client, 'get_memory', { id: temporary.id }), { ...temporary, content })
+  assert.ok(isDeepStrictEqual(await tool(client, 'get_memory', { id: temporary.id }), { ...temporary, content }))
   const permanentIds = [...originals, saved].map(record => record.id)
   const ids = async () => (await search(client, 'rotation')).matches.map(match => match.id).sort()
   assert.deepEqual(await ids(), [...permanentIds, temporary.id].sort())
   writeFileSync(clock, '61000')
   assert.deepEqual(await ids(), permanentIds.sort())
-  const miss = await client.callTool({ name: 'get_memory', arguments: { id: temporary.id } })
-  assert.equal(miss.isError, true)
-  assert.equal(miss.content[0].text, 'Memory not found')
+  await assertMissing(client, temporary.id)
   for (const record of originals) {
-    assert.deepEqual(await tool(client, 'get_memory', { id: record.id }), record)
+    assert.ok(isDeepStrictEqual(await tool(client, 'get_memory', { id: record.id }), record))
   }
 })
 
@@ -389,9 +394,7 @@ test('a fresh bank misses saved IDs and reports failed commits', async t => {
   const { id } = await tool(a.client, 'save_memory', { content })
   const second = await behindHttps(t, { limitFileSize: true })
   const b = await connect(t, second.endpoint, 'b')
-  const miss = await b.client.callTool({ name: 'get_memory', arguments: { id } })
-  assert.equal(miss.isError, true)
-  assert.equal(miss.content[0].text, 'Memory not found')
+  await assertMissing(b.client, id)
 
   const result = await b.client.callTool({ name: 'save_memory', arguments: { content } })
   assert.equal(result.isError, true)
@@ -452,9 +455,7 @@ for (const [scenario, replacement] of [['correction', 'aisle seat'], ['duplicate
     assert.deepEqual(await tool(b.client, 'forget_memory', { id: first.id }), { absent: true })
     async function verify({ client }) {
       assert.deepEqual(await search(client, 'seat'), { matches: [kept], has_more: false })
-      const miss = await client.callTool({ name: 'get_memory', arguments: { id: first.id } })
-      assert.equal(miss.isError, true)
-      assert.equal(miss.content[0].text, 'Memory not found')
+      await assertMissing(client, first.id)
       assert.deepEqual(await tool(client, 'get_memory', { id: second.id }), { ...second, content: replacement })
     }
     await verify(a)
@@ -489,8 +490,7 @@ test('a pre-deletion backup restores the original only until its deadline', asyn
   assert.deepEqual((await search(restored.a.client, 'seat')).matches, [kept, { ...original, preview: 'window seat' }])
   writeFileSync(clock, '61000')
   assert.deepEqual((await search(restored.a.client, 'seat')).matches, [kept])
-  const miss = await restored.b.client.callTool({ name: 'get_memory', arguments: { id: original.id } })
-  assert.equal(miss.content[0].text, 'Memory not found')
+  await assertMissing(restored.b.client, original.id)
   assert.deepEqual(await tool(restored.b.client, 'forget_memory', { id: original.id }), { absent: true })
 })
 
@@ -608,10 +608,7 @@ test('both sessions lose search and ID access at the fixed deadline, including a
           assert.deepEqual(await tool(client, 'get_memory', { id: saved.id }), { ...saved, content: preview })
         }
         if (offset >= 0) {
-          const miss = await client.callTool({ name: 'get_memory', arguments: { id: temporary.id } })
-          assert.equal(miss.isError, true)
-          assert.equal(miss.content[0].text, 'Memory not found')
-          assert.equal(miss.structuredContent, undefined)
+          await assertMissing(client, temporary.id)
         }
       }
     }
