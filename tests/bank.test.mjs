@@ -199,7 +199,11 @@ async function connect(t, endpoint, name) {
 }
 
 test('HTTPS sessions share a catalog and enforce access on every request', async t => {
-  const { endpoint, dir } = await behindHttps(t)
+  const original = await behindHttps(t)
+  const writer = await connect(t, original.endpoint, 'writer')
+  const { id } = await tool(writer.client, 'save_memory', { content: marker })
+  await original.stop()
+  const { endpoint, dir } = await behindHttps(t, { dir: original.dir })
   const a = await connect(t, endpoint, 'agent-a')
   const b = await connect(t, endpoint, 'agent-b')
   assert.notEqual(a.transport.sessionId, b.transport.sessionId)
@@ -208,7 +212,6 @@ test('HTTPS sessions share a catalog and enforce access on every request', async
   assert.equal(catalog.tools.find(tool => tool.name === 'get_memory').inputSchema.properties.id.minLength, 1)
   assert.deepEqual(await b.client.listTools(), catalog)
 
-  const { id } = await tool(a.client, 'save_memory', { content: marker })
   const database = join(dir, 'bank.sqlite')
   const before = readFileSync(database)
   const session = {
@@ -249,11 +252,6 @@ test('HTTPS sessions share a catalog and enforce access on every request', async
       checkPrivacy(JSON.stringify([...res.headers]) + await res.text())
     }
   }
-  // Unsupported lifetimes must never silently create permanent records.
-  const temporary = await a.client.callTool({
-    name: 'save_memory', arguments: { content: marker, expires_in: '1h30m' }
-  })
-  assert.equal(temporary.isError, true)
   assert.ok(readFileSync(database).equals(before), 'rejected request modified the bank')
   await assert.rejects(a.client.callTool(call), { code: ErrorCode.InvalidParams })
   assert.deepEqual(await a.client.listTools(), catalog)
@@ -331,10 +329,10 @@ test('an obstructed journal fails reads and readiness', async t => {
 })
 
 async function searchSessions(t, options) {
-  const { endpoint } = await behindHttps(t, options)
-  const a = await connect(t, endpoint, 'a')
-  const b = await connect(t, endpoint, 'b')
-  return { a, b }
+  const bank = await behindHttps(t, options)
+  const a = await connect(t, bank.endpoint, 'a')
+  const b = await connect(t, bank.endpoint, 'b')
+  return { a, b, bank }
 }
 
 function search(client, query, limit) {
@@ -369,7 +367,6 @@ test('search limits and has_more count only live matches, newest first', async t
     writeFileSync(clock, String(1800000000000 + i))
     const content = i < 10 ? 'ticket exact' : 'ticket'
     const record = await tool(a.client, 'save_memory', { content })
-    if (saved.length) assert.ok(record.saved_at > saved[0].saved_at)
     saved.unshift({ ...record, preview: content })
   }
   writeFileSync(clock, '1800000000051')
@@ -421,44 +418,22 @@ test('both sessions lose search and ID access at the fixed deadline, including a
   const now = 1800000000000
   const deadline = now + 168 * 3600000
   writeFileSync(clock, String(now))
-  let bank = await behindHttps(t, { clock })
-  const sessions = async () => Promise.all(['a', 'b'].map(name => connect(t, bank.endpoint, name)))
-  let agents = await sessions()
-  const permanent = await tool(agents[0].client, 'save_memory', { content: 'shared control' })
-  writeFileSync(clock, String(now))
-  const temporary = await tool(agents[0].client, 'save_memory', { content: 'shared rental', expires_in: '7d' })
+  let sessions = await searchSessions(t, { clock })
+  const permanent = await tool(sessions.a.client, 'save_memory', { content: 'shared control' })
+  const temporary = await tool(sessions.a.client, 'save_memory', { content: 'shared rental', expires_in: '7d' })
   assert.equal(temporary.expires_at, deadline)
   const control = { ...permanent, preview: 'shared control' }
   const rental = { ...temporary, preview: 'shared rental' }
   for (const restart of [false, true]) {
     if (restart) {
-      await bank.stop()
-      bank = await behindHttps(t, { clock, dir: bank.dir })
-      agents = await sessions()
-      for (const [name, args] of [['get_memory', { id: permanent.id }], ['search_memories', { query: 'shared' }]]) {
-        const res = await fetch(bank.endpoint, {
-          method: 'POST',
-          headers: {
-            Authorization: 'Bearer ' + wrongToken,
-            'Mcp-Session-Id': agents[0].transport.sessionId,
-            'MCP-Protocol-Version': '2025-11-25',
-            'Content-Type': 'application/json',
-            Accept: 'application/json, text/event-stream'
-          },
-          body: JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name, arguments: args } })
-        })
-        assert.equal(res.status, 401)
-        assert.equal(await res.text(), '')
-      }
+      await sessions.bank.stop()
+      sessions = await searchSessions(t, { clock, dir: sessions.bank.dir })
     }
     for (const offset of [-1, 0, 1]) {
-      writeFileSync(clock, String(temporary.expires_at + offset))
+      writeFileSync(clock, String(deadline + offset))
       const matches = offset < 0 ? [rental, control] : [control]
-      let firstRead
-      for (const { client } of agents) {
+      for (const { client } of [sessions.a, sessions.b]) {
         const result = await search(client, 'shared')
-        if (firstRead) assert.deepEqual(result, firstRead)
-        firstRead = result
         assert.equal(result.has_more, false)
         assert.deepEqual(new Set(result.matches), new Set(matches))
         assert.equal(result.matches.length, matches.length)

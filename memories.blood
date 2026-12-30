@@ -39,38 +39,31 @@ fn Storage.call_tool(storage: Storage, call: mcp.Tool.Call, now: i64) -> mcp.Too
     let args = call.decode<std.json.Value>() ?? return invalid
     if call.name == "search_memories" { return storage.search(args, now) }
     if call.name == "save_memory" {
-        let content = args.get("content") ?? return invalid
-        let .Str { value } = move content else { return invalid }
-        if value.is_empty() { return invalid }
-        let saved_at = now
+        let content = (args.get_view("content") ?? return invalid).as_str_view() ?? return invalid
+        if content.is_empty() { return invalid }
         let expires_at: Option<i64> = if args.len() == 1 { .None } else {
             if args.len() != 2 { return invalid }
-            let lifetime = args.get("expires_in") ?? return invalid
-            let .Str { value } = move lifetime else { return invalid }
-            .Some(deadline(value, saved_at) ?? return invalid)
+            let lifetime = (args.get_view("expires_in") ?? return invalid).as_str_view() ?? return invalid
+            .Some(deadline(lifetime, now) ?? return invalid)
         }
-        let expiry: bsqlite.OwnedVal = match expires_at {
-            .Some(ms) => .Int(ms),
-            .None => .Null,
-        }
+        let expiry: bsqlite.OwnedVal = if expires_at is .Some(ms) { .Int(ms) } else { .Null }
         let nonce = std.sys.Random.bytes(16) ?? return mcp.Tool.Result.error("Save failed")
         let id = std.enc.hex_str(nonce)
         let changed = storage.writer.with { mut db =>
             db.exec_params("INSERT INTO memories (id, content, saved_at, expires_at) VALUES (?, ?, ?, ?)",
-                [bsqlite.OwnedVal.text(id), bsqlite.OwnedVal.text(value), .Int(saved_at), move expiry]) ?? 0
+                [bsqlite.OwnedVal.text(id), bsqlite.OwnedVal.text(content), .Int(now), move expiry]) ?? 0
         }
         if changed != 1 { return mcp.Tool.Result.error("Save failed") }
-        return mcp.Tool.Result.structured(Saved { id, saved_at, expires_at }) ?? mcp.Tool.Result.error("Response failed")
+        return mcp.Tool.Result.structured(Saved { id, saved_at: now, expires_at }) ?? mcp.Tool.Result.error("Response failed")
     }
     if call.name == "get_memory" && args.len() == 1 {
-        let id = args.get("id") ?? return invalid
-        let .Str { value } = move id else { return invalid }
-        if value.is_empty() { return invalid }
+        let id = (args.get_view("id") ?? return invalid).as_str() ?? return invalid
+        if id.is_empty() { return invalid }
         let failed = mcp.Tool.Result.error("Read failed")
         let rows = storage.writer.with { mut db =>
             try db.query_params(
                 "SELECT content, saved_at, expires_at FROM memories WHERE id = ? AND $LIVE_MEMORY",
-                [bsqlite.OwnedVal.text(value), .Int(now)],
+                [bsqlite.OwnedVal.text(id), .Int(now)],
             )
         }
         let .Ok(rows) = move rows else { return failed }
@@ -78,7 +71,7 @@ fn Storage.call_tool(storage: Storage, call: mcp.Tool.Call, now: i64) -> mcp.Too
         let content = rows.rows[0].vals[0].as_str() ?? return failed
         let saved_at = rows.rows[0].vals[1].as_i64() ?? return failed
         let expires_at = rows.rows[0].vals[2].as_i64()
-        return mcp.Tool.Result.structured(Memory { id: value, content, saved_at, expires_at }) ?? failed
+        return mcp.Tool.Result.structured(Memory { id, content, saved_at, expires_at }) ?? failed
     }
     invalid
 }
