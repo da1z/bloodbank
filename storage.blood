@@ -29,6 +29,7 @@ fn Storage.open(directory: str, test_storage: bool) -> Storage
     errdefer bsqlite.Database.close(move writer)
     // bsqlite defers file creation until the first committed change.
     let _ = writer.exec("CREATE TABLE IF NOT EXISTS memories (id TEXT PRIMARY KEY, content TEXT NOT NULL, saved_at INTEGER NOT NULL)")?
+    let _ = writer.exec("CREATE INDEX IF NOT EXISTS memories_order ON memories (saved_at, id)")?
     let file_id = std.sys.Fs.stat(path)?.file_id() ?? fail Unavailable {}
     Storage { dir, dir_id, path, file_id, writer: std.sync.Mutex.new(move writer) }
 }

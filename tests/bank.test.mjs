@@ -103,9 +103,9 @@ async function start(t, host = 'localhost', { dir = join(directory(t), 'data'), 
   socket.close()
   await once(socket, 'close')
 
-  // Make database growth fail at publication, without filling the host filesystem.
+  // Allow the empty database and index, but fail the 128 KiB save without filling the disk.
   const command = limitFileSize
-    ? ['/bin/bash', ['-c', 'trap "" XFSZ; ulimit -f 64 || exit 1; exec "$0"', binary]]
+    ? ['/bin/bash', ['-c', 'trap "" XFSZ; ulimit -f 96 || exit 1; exec "$0"', binary]]
     : [binary, []]
   const child = spawn(...command, {
     env: { ...testEnv, BLOODBANK_DATA_DIR: dir, PORT: String(port), BLOODBANK_HOST: host }
@@ -331,14 +331,19 @@ test('an obstructed journal fails reads and readiness', async t => {
   assert.equal((await fetch(new URL('/healthz', endpoint))).status, 503)
 })
 
+async function searchSessions(t) {
+  const { endpoint } = await behindHttps(t)
+  const a = await connect(t, endpoint, 'a')
+  const b = await connect(t, endpoint, 'b')
+  return { a, b }
+}
+
 function search(client, query, limit) {
   return tool(client, 'search_memories', { query, limit })
 }
 
 test('a second session can refine a miss and read the original by keyword alone', async t => {
-  const { endpoint } = await behindHttps(t)
-  const a = await connect(t, endpoint, 'a')
-  const b = await connect(t, endpoint, 'b')
+  const { a, b } = await searchSessions(t)
   const content = 'Rental kitchen — stovetop only.'
   const saved = await tool(a.client, 'save_memory', { content })
   assert.deepEqual(await search(b.client, 'oven'), { matches: [], has_more: false })
@@ -349,9 +354,7 @@ test('a second session can refine a miss and read the original by keyword alone'
 })
 
 test('search requires every whole word and preserves accents across scripts', async t => {
-  const { endpoint } = await behindHttps(t)
-  const a = await connect(t, endpoint, 'a')
-  const b = await connect(t, endpoint, 'b')
+  const { a, b } = await searchSessions(t)
   const saved = []
   for (const content of ['window-seat', 'Seat preference, window', 'window seats', 'Seattle window',
     'seat', 'window', 'café。窓、КУХНЯ ٤٢', 'cafe\u0301']) {
@@ -371,9 +374,7 @@ test('search requires every whole word and preserves accents across scripts', as
 })
 
 test('search limits apply only to matches, newest first', async t => {
-  const { endpoint } = await behindHttps(t)
-  const a = await connect(t, endpoint, 'a')
-  const b = await connect(t, endpoint, 'b')
+  const { a, b } = await searchSessions(t)
   const saved = []
   for (let i = 0; i < 51; i++) {
     const content = i < 10 ? 'ticket exact' : 'ticket'
@@ -383,7 +384,7 @@ test('search limits apply only to matches, newest first', async t => {
     await delay(2)
   }
   await tool(a.client, 'save_memory', { content: 'tickets' })
-  for (const limit of [undefined, 1, 25, 50]) {
+  for (const limit of [undefined, 1, 25, 50, 10]) {
     assert.deepEqual(await search(b.client, 'ticket', limit), {
       matches: saved.slice(0, limit ?? 10), has_more: true
     })
@@ -396,9 +397,7 @@ test('search limits apply only to matches, newest first', async t => {
 })
 
 test('search looks past 500 Unicode characters and truncates only the preview', async t => {
-  const { endpoint } = await behindHttps(t)
-  const a = await connect(t, endpoint, 'a')
-  const b = await connect(t, endpoint, 'b')
+  const { a, b } = await searchSessions(t)
   const prefix = 'exact ' + '窓🛫'.repeat(247)
   const exact = await tool(a.client, 'save_memory', { content: prefix })
   assert.deepEqual((await search(b.client, 'exact')).matches, [{ ...exact, preview: prefix }])
