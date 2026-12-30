@@ -1,0 +1,5 @@
+{
+  "private": true,
+  "scripts": { "test": "node --test bank.test.mjs" },
+  "devDependencies": { "@modelcontextprotocol/sdk": "1.32.3" }
+}

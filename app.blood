@@ -1,0 +1,70 @@
+namespace bloodbank
+
+priv fn authorized(req: http.Request, token: str) -> bool {
+    let .Some(supplied) = req.bearer() else { return false }
+    defer std.text.zeroize(mut supplied)
+    if !std.crypto.ct_eq(supplied, token) { return false }
+
+    // bearer() reads the first field. Reject a second credential, even if identical.
+    let rx = req.rx.view_of()
+    let headers = req.head.headers
+    let first = http.header_in(rx, headers, "Authorization") ?? return false
+    let off = first.off + first.len
+    let rest = std.bytes.Span { off, len: headers.off + headers.len - off }
+    (try http.header_in(rx, rest, "Authorization")) is .Err
+}
+
+fn new_server(host: str) -> mcp.http.Server fails { mcp.Error, mcp.http.Error } {
+    let session = mcp.Session.Config.new("bloodbank", "0.1.0")
+    // Advertise tools/list even while the catalog has no tools.
+    session.tool_changes = .Notify
+    let config = mcp.http.Server.Config {
+        session,
+        allowed_hosts: [host.clone()],
+        origin: .AllowList { origins: ["https://$host"] },
+    }
+    mcp.http.Server.new(move config, mcp.Catalog.new()?)?
+}
+
+priv fn dispatch(mut server: mcp.http.Server, req: http.Request) -> http.Response
+    needs { std.sys.Clock, std.sys.Random }
+{
+    // Blood's dual-era adapter also accepts stateless requests. Initialization
+    // omits this header, subsequent SDK requests carry the negotiated version.
+    if req.header("MCP-Protocol-Version") is .Some(version) {
+        if version != "2025-11-25" { return http.Response.empty(400) }
+    }
+    let outcome = server.handle_http(req) ?? return http.Response.empty(500)
+    let res = server.finish_http_response(move outcome.response)
+    // This synchronous bank has no server-initiated event stream.
+    if req.method() is .Get && res.status == 200 {
+        return http.Response.wrong_method("POST, DELETE")
+    }
+    res
+}
+
+layer Bank(storage: Storage, token: str, move server: mcp.http.Server): http.App
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock }
+{
+    let sessions: std.sync.Shared<std.sync.Mutex<mcp.http.Server>> = std.sync.Shared.new_mutex(move server)
+
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/healthz", 1)?
+        mcp.http.register_routes(mut b, "/mcp", 2, 3, 4)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if req.route_id == 1 {
+            if storage.writable() { return http.Response.text(200, "ready\n") }
+            return http.Response.text(503, "unavailable\n")
+        }
+        if req.route_id == http.NO_ROUTE && !std.bytes.eq(req.path(), "/mcp") {
+            return http.unmatched_response(req) ?? http.Response.empty(404)
+        }
+        if !authorized(req, token) {
+            return http.Response.empty(401).with_header("WWW-Authenticate", "Bearer")
+        }
+        if !storage.writable() { return http.Response.empty(503) }
+        std.sync.Shared.with_mutex(sessions, { mut s => dispatch(mut s, req) })
+    }
+}

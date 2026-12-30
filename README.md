@@ -2,7 +2,7 @@
 
 Bloodbank is a private memory bank for your AI assistants. Tell one assistant what you’d like it to remember, then let another pick up where you left off. You choose what to save and how long to keep it.
 
-**Still in development.** The examples below show how Bloodbank will work. There’s no working server or install button yet. [Follow progress on GitHub](https://github.com/da1z/bloodbank/issues?q=is%3Aissue%20is%3Aopen%20label%3Abloodbank-v1).
+**Still in development.** The examples below show how Bloodbank will work. The server accepts private MCP connections. Memory tools and one-click installation are planned. [Follow progress on GitHub](https://github.com/da1z/bloodbank/issues?q=is%3Aissue%20is%3Aopen%20label%3Abloodbank-v1).
 
 ## From planning a trip to making dinner
 
@@ -51,12 +51,36 @@ Install [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) 
 ```sh
 git clone https://github.com/da1z/bloodbank.git
 cd bloodbank
+blood pkg fetch
 blood check
 blood test
-blood run
+blood build --release -o bloodbank
 ```
 
-The starter package has one test and prints `hello from bloodbank`. It doesn’t start a server.
+### Start a private bank
+
+Run one instance of `./bloodbank` behind a host-managed HTTPS reverse proxy. Keep the HTTP listener private and preserve the public Host, Origin, Authorization and MCP headers. Disable request body and credential logging on the proxy.
+
+| Environment variable | Value |
+| --- | --- |
+| `BLOODBANK_TOKEN` | Required. Generate a new random token for each installation, such as 32 random bytes encoded as hex. Supply it through the host’s secret settings. |
+| `BLOODBANK_HOST` | Required. Public hostname with any non-default port, without scheme or path. For example, `bank.example.org`. |
+| `BLOODBANK_DATA_DIR` | Existing private, writable persistent directory. The default `/data` must be on a separate filesystem from the container root. For a custom path, the operator must ensure persistence. Keep the database and its sidecars together. |
+| `BLOODBANK_BIND` | Defaults to `127.0.0.1`. Set to `0.0.0.0` only on a private network behind the HTTPS proxy. |
+| `PORT` | Internal HTTP port, default `8080`. |
+
+Check `GET /healthz` for HTTP 200. The process exits on invalid startup configuration or unavailable storage. A lost or unwritable directory returns 503. Configure the client with `https://bank.example.org/mcp` using your own host. Send the token in the Bearer authorization header on every request. Keep it out of URLs, chats and logs. Clients may omit Origin or send the public HTTPS origin. Each client initializes with MCP 2025-11-25, retains its session ID and reinitializes after restart. Discovery currently returns an empty tool list.
+
+### Verify the connection
+
+With Node.js 24 and OpenSSL on the PATH, run the following after building. The suite uses temporary directories, synthetic credentials and a local HTTPS proxy. All cleartext traffic stays on loopback.
+
+```sh
+npm ci --prefix tests
+npm test --prefix tests
+```
+
+### Planned tools
 
 | Planned tool | Example arguments |
 | --- | --- |

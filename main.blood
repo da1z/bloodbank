@@ -1,13 +1,69 @@
 namespace bloodbank
 
-pub fn greet() -> str {
-    "hello from bloodbank\n"
+fn credential() -> Option<str> needs { std.sys.Env } {
+    let token = std.sys.Env.var("BLOODBANK_TOKEN")?
+    if token.is_empty() { return .None }
+    for i in 0..token.len() {
+        if token.byte(i) <= ' ' || token.byte(i) >= 127 { return .None }
+    }
+    .Some(move token)
 }
 
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out(greet())?
+struct Listener {
+    host: str
+    addr: u32
+    port: u16
 }
 
-test "greets" {
-    assert greet() == "hello from bloodbank\n"
+fn listener() -> Option<Listener> needs { std.sys.Env } {
+    let host = std.text.ascii_lower_str(std.sys.Env.var("BLOODBANK_HOST")?)
+    let url = std.url.parse("https://$host") ?? return .None
+    if url.host.is_empty() || host.contains("*") || !url.userinfo.is_empty()
+        || url.port is .Some(0) || url.text != "https://$host/" {
+        return .None
+    }
+    let addr = match std.sys.Env.var("BLOODBANK_BIND") ?? "127.0.0.1" {
+        "127.0.0.1" => http.LOOPBACK,
+        "0.0.0.0" => http.ANY_ADDR,
+        _ => return .None,
+    }
+    let port = std.num.parse_u16(std.sys.Env.var("PORT") ?? "8080") ?? return .None
+    if port == 0 { return .None }
+    .Some(Listener { host, addr, port })
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let .Some(token) = credential() else {
+            std.sys.Stdio.eprintln("Set BLOODBANK_TOKEN to a nonempty Bearer token.")
+            return 1
+        }
+        defer std.text.zeroize(mut token)
+        let .Some(bind) = listener() else {
+            std.sys.Stdio.eprintln("Check BLOODBANK_HOST, BLOODBANK_BIND and PORT.")
+            return 1
+        }
+        let dir = std.sys.Env.var("BLOODBANK_DATA_DIR") ?? "/data"
+        let .Some(storage) = Storage.open(move dir) else {
+            std.sys.Stdio.eprintln("A writable bank directory is required.")
+            return 1
+        }
+        let key = std.crypto.SipKey.random() ?? return 1
+        let path = std.path.join(storage.dir, "bank.sqlite")
+        let db = bsqlite.Database.open_writer_with_key(path, storage.dir, key) ?? return 1
+        defer bsqlite.Database.close(move db)
+        let server = new_server(bind.host) ?? return 1
+        let options = http.ServeOptions { addr: bind.addr, config: server.http_config() }
+        provide { Bank(storage, token, move server) } {
+            try {
+                http.serve_with(bind.port, options, { _ => .Continue })?
+                0
+            } catch {
+                _ => {
+                    std.sys.Stdio.eprintln("Cannot serve the bank.")
+                    1
+                }
+            }
+        }
+    }
 }

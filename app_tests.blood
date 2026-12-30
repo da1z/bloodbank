@@ -1,0 +1,50 @@
+namespace bloodbank
+
+test "MCP rejects missing, ambiguous and malformed credentials before dispatch" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let .Some(storage) = Storage.open(dir.path().clone()) else { fail std.NotFound {} }
+        provide { Bank(storage, "test", new_server("localhost")?) } {
+            for headers in [
+                "",
+                "Authorization: Basic test",
+                "Authorization: Bearer wrong",
+                "Authorization: Bearer test\r\naUtHoRiZaTiOn: Bearer wrong",
+                "Mcp-Session-Id: test\r\nX-Agent: test",
+            ] {
+                let res = http.call(.Post, "/mcp?token=test", headers, "invalid")
+                assert res.status == 401
+                assert res.header("WWW-Authenticate") == .Some("Bearer")
+            }
+            assert http.call(.Get, "/mcp").status == 401
+            assert http.call(.Delete, "/mcp").status == 401
+            assert http.call(.Put, "/mcp").status == 401
+        }
+    }
+}
+
+test "MCP restricts hosts and origins and requires a session for discovery" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let .Some(storage) = Storage.open(dir.path().clone()) else { fail std.NotFound {} }
+        provide { Bank(storage, "test", new_server("localhost")?) } {
+            let auth = "Authorization: Bearer test\r\n"
+            let headers = "${auth}Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n"
+            for denied in [
+                "Host: untrusted.example",
+                "Host: localhost:9999",
+                "Origin: null",
+                "Origin: https://localhost\r\nOrigin: https://untrusted.example",
+            ] {
+                assert http.call(.Post, "/mcp", "$headers$denied", "{}").status == 403
+            }
+            let list = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#
+            assert http.call(.Post, "/mcp", headers, list).status == 400
+            let modern = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}"#
+            let stateless = "${headers}MCP-Protocol-Version: 2026-07-28\r\nMcp-Method: tools/list"
+            assert http.call(.Post, "/mcp", stateless, modern).status == 400
+        }
+    }
+}

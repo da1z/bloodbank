@@ -7,3 +7,5 @@
 *.o
 *.obj
 /bloodbank
+
+/tests/node_modules/
