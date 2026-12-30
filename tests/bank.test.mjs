@@ -26,11 +26,11 @@ function directory(t) {
 }
 
 const token = randomBytes(32).toString('hex')
-const wrongToken = randomBytes(32).toString('hex')
+const alternateToken = randomBytes(32).toString('hex')
 const marker = randomBytes(16).toString('hex')
 
 function checkPrivacy(text) {
-  for (const privateValue of [token, wrongToken, marker]) {
+  for (const privateValue of [token, alternateToken, marker]) {
     assert.ok(!text.includes(privateValue), 'private marker in logs or health response')
   }
 }
@@ -96,7 +96,7 @@ async function listen(server) {
   return server.address().port
 }
 
-async function start(t, host = 'localhost', { dir = join(directory(t), 'data'), limitFileSize, clock } = {}) {
+async function start(t, host = 'localhost', { dir = join(directory(t), 'data'), limitFileSize, clock, credential = token } = {}) {
   mkdirSync(dir, { recursive: true })
   const socket = createServer()
   const port = await listen(socket)
@@ -108,7 +108,7 @@ async function start(t, host = 'localhost', { dir = join(directory(t), 'data'), 
     ? ['/bin/bash', ['-c', 'trap "" XFSZ; ulimit -f 96 || exit 1; exec "$0"', binary]]
     : [binary, []]
   const child = spawn(...command, {
-    env: { ...testEnv, BLOODBANK_TEST_CLOCK: clock, BLOODBANK_DATA_DIR: dir, PORT: String(port), BLOODBANK_HOST: host }
+    env: { ...testEnv, BLOODBANK_TOKEN: credential, BLOODBANK_TEST_CLOCK: clock, BLOODBANK_DATA_DIR: dir, PORT: String(port), BLOODBANK_HOST: host }
   })
   let logs = ''
   child.stdout.on('data', data => { logs += data })
@@ -182,14 +182,18 @@ async function behindHttps(t, options) {
     proxy.close()
     proxy.closeAllConnections()
   })
-  const bank = await start(t, host, options)
-  return { ...bank, endpoint: new URL(`https://${host}/mcp`) }
+  let bank = await start(t, host, options)
+  async function rotate(credential) {
+    await bank.stop()
+    bank = await start(t, host, { ...options, dir: bank.dir, credential })
+  }
+  return { dir: bank.dir, stop: () => bank.stop(), rotate, endpoint: new URL(`https://${host}/mcp`) }
 }
 
-async function connect(t, endpoint, name) {
+async function connect(t, endpoint, name, credential = token) {
   const client = new Client({ name, version: '1.0.0' })
   const transport = new StreamableHTTPClientTransport(endpoint, {
-    requestInit: { headers: { Authorization: `Bearer ${token}`, Origin: endpoint.origin } }
+    requestInit: { headers: { Authorization: `Bearer ${credential}`, Origin: endpoint.origin } }
   })
   t.after(() => client.close())
   await client.connect(transport)
@@ -239,7 +243,7 @@ test('HTTPS sessions share a catalog and enforce access on every request', async
       id: rpc === 'notifications/initialized' ? undefined : 7 })
     for (const [authorization, origin, status] of [
       [undefined, endpoint.origin, 401],
-      [wrongToken, endpoint.origin, 401],
+      [alternateToken, endpoint.origin, 401],
       [token, 'https://untrusted.example', 403],
       [token, 'http://' + endpoint.host, 403]
     ]) {
@@ -277,6 +281,82 @@ async function tool(client, name, args) {
   assert.ok(!result.isError)
   return result.structuredContent
 }
+
+test('rotating the shared token cuts off both sessions and preserves the bank', async t => {
+  const clock = join(directory(t), 'clock')
+  writeFileSync(clock, '1000')
+  const { bank, a, b } = await searchSessions(t, { clock })
+  const originals = []
+  for (const [writer, reader, content] of [
+    [a, b, 'rotation first'], [b, a, 'rotation second']
+  ]) {
+    const saved = await tool(writer.client, 'save_memory', { content })
+    const record = { ...saved, content }
+    originals.push(record)
+    assert.deepEqual(await tool(reader.client, 'get_memory', { id: saved.id }), record)
+    assert.ok((await search(reader.client, 'rotation')).matches.some(match => match.id === saved.id))
+  }
+
+  await a.transport.terminateSession()
+  const content = 'rotation temporary'
+  const temporary = await tool(b.client, 'save_memory', { content, expires_in: '1m' })
+  assert.equal(temporary.expires_at, 61000)
+  const returning = await connect(t, bank.endpoint, 'a')
+  writeFileSync(clock, '30000')
+  await bank.rotate(alternateToken)
+
+  const { id } = originals[0]
+  const calls = [
+    ['save_memory', { content: 'rotation rejected' }],
+    ['search_memories', { query: 'rotation' }],
+    ['get_memory', { id }],
+    ['forget_memory', { id }]
+  ]
+  for (const { client, transport } of [returning, b]) {
+    await assert.rejects(client.listTools(), { code: 401 })
+    for (const [name, args] of calls) {
+      await assert.rejects(tool(client, name, args), { code: 401 })
+    }
+    await assert.rejects(transport.terminateSession(), { code: 401 })
+  }
+  await assert.rejects(connect(t, bank.endpoint, 'fresh'), { code: 401 })
+
+  // A fresh SDK client stops at initialization. Also try bypassing it.
+  for (const [method, params] of [
+    ['tools/list'],
+    ...calls.map(([name, args]) => ['tools/call', { name, arguments: args }])
+  ]) {
+    const response = await fetch(bank.endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + token,
+        Accept: 'application/json, text/event-stream',
+        'Content-Type': 'application/json',
+        'MCP-Protocol-Version': '2025-11-25'
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })
+    })
+    assert.equal(response.status, 401)
+    checkPrivacy(await response.text())
+  }
+
+  const { client } = await connect(t, bank.endpoint, 'a', alternateToken)
+  const saved = await tool(client, 'save_memory', { content: 'rotation new' })
+  await assert.rejects(b.client.listTools(), { code: 401 })
+  writeFileSync(clock, '60999')
+  assert.deepEqual(await tool(client, 'get_memory', { id: temporary.id }), { ...temporary, content })
+  const permanentIds = [...originals, saved].map(record => record.id)
+  const ids = async () => (await search(client, 'rotation')).matches.map(match => match.id).sort()
+  assert.deepEqual(await ids(), [...permanentIds, temporary.id].sort())
+  writeFileSync(clock, '61000')
+  assert.deepEqual(await ids(), permanentIds.sort())
+  const miss = await client.callTool({ name: 'get_memory', arguments: { id: temporary.id } })
+  assert.equal(miss.isError, true)
+  assert.equal(miss.content[0].text, 'Memory not found')
+  for (const record of originals) {
+    assert.deepEqual(await tool(client, 'get_memory', { id: record.id }), record)
+  }
+})
 
 test('independent sessions exchange immutable memories across abrupt restart', async t => {
   const bank = await behindHttps(t)

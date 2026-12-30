@@ -33,6 +33,17 @@ Before you connect an assistant, check its tool permissions. It can save details
 
 **Every assistant you connect can read, add and delete memories across the whole bank.** Only connect services you trust with everything you save. Your access token works like a password. Keep it in the app’s connection settings and out of your chats.
 
+## How do I withdraw access?
+
+Disconnecting one assistant leaves the shared token valid everywhere else. To withdraw access, change the token for the whole bank. This briefly interrupts all assistants.
+
+1. Stop the running Bloodbank instance. Editing a secret alone leaves the old token working until the old process stops.
+2. Generate a fresh random token in a password manager (for example, 32 random bytes encoded as hex). Replace `BLOODBANK_TOKEN` in your host’s secret settings. Keep both tokens out of chats, URLs, command history and logs.
+3. Start one instance with the new secret, the same address and the same persistent volume. Keep the data directory unchanged. Once the bank is ready, even existing sessions using the old token receive HTTP 401.
+4. Update the Bearer token in each trusted assistant’s private connection settings and reconnect to start a new session. Leave the others disconnected. If two assistants share a connection, separate them before giving one the new token.
+
+Rotation preserves memory IDs, text, save times and original expiration times. It cannot erase copies an assistant already retrieved.
+
 ## How will I set it up?
 
 The plan is to offer a **Deploy on Railway** button. You’ll sign in to Railway, review the [hosting costs](https://docs.railway.com/pricing/plans) and create your private bank. Then you’ll enter its web address and access token in each compatible assistant’s settings.
