@@ -10,6 +10,11 @@ struct Saved {
     @std.Json(omit_empty) expires_at: Option<i64>
 }
 
+@derive(Copy, std.Json)
+struct ForgetResult {
+    absent: bool
+}
+
 @derive(std.Json)
 struct Memory {
     id: str
@@ -56,8 +61,20 @@ fn Storage.call_tool(storage: Storage, call: mcp.Tool.Call, now: i64) -> mcp.Too
         if changed != 1 { return mcp.Tool.Result.error("Save failed") }
         return mcp.Tool.Result.structured(Saved { id, saved_at: now, expires_at }) ?? mcp.Tool.Result.error("Response failed")
     }
-    if call.name == "get_memory" && args.len() == 1 {
+    if (call.name == "get_memory" || call.name == "forget_memory") && args.len() == 1 {
         let id = (args.get_view("id") ?? return invalid).as_str() ?? return invalid
+        if call.name == "forget_memory" {
+            if id.len() != 32 { return invalid }
+            for i in 0..id.len() {
+                let c = id.byte(i)
+                if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return invalid }
+            }
+            let result = storage.writer.with { mut db =>
+                try db.exec_params("DELETE FROM memories WHERE id = ?", [bsqlite.OwnedVal.text(id)])
+            }
+            if result.is_err() { return mcp.Tool.Result.error("Forget failed") }
+            return mcp.Tool.Result.structured(ForgetResult { absent: true }) ?? mcp.Tool.Result.error("Response failed")
+        }
         if id.is_empty() { return invalid }
         let failed = mcp.Tool.Result.error("Read failed")
         let rows = storage.writer.with { mut db =>

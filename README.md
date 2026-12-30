@@ -2,7 +2,7 @@
 
 Bloodbank is a private memory bank for your AI assistants. One assistant can save a useful detail so another can pick up where you left off.
 
-**Still in development.** The examples below show how Bloodbank will work. Connected agents can save permanent or temporary memories, search by keyword and read them by ID. Forgetting and one-click installation are planned. [Follow progress on GitHub](https://github.com/da1z/bloodbank/issues?q=is%3Aissue%20is%3Aopen%20label%3Abloodbank-v1).
+**Still in development.** The examples below show how Bloodbank will work. Connected agents can save permanent or temporary memories, search by keyword, and read or forget individual memories by ID. One-click installation is planned. [Follow progress on GitHub](https://github.com/da1z/bloodbank/issues?q=is%3Aissue%20is%3Aopen%20label%3Abloodbank-v1).
 
 ## From planning a trip to making dinner
 
@@ -31,7 +31,7 @@ An assistant can search your saved notes by keyword or look up a specific memory
 
 Before you connect an assistant, check its tool permissions. It can save details on its own initiative or when you ask. Your client controls whether you see an approval prompt. Bloodbank does not automatically import chat history.
 
-**Every assistant you connect can read and add memories across the whole bank.** Only connect services you trust with everything you save. Your access token works like a password. Keep it in the app’s connection settings and out of your chats.
+**Every assistant you connect can read, add and delete memories across the whole bank.** Only connect services you trust with everything you save. Your access token works like a password. Keep it in the app’s connection settings and out of your chats.
 
 ## How will I set it up?
 
@@ -87,8 +87,11 @@ npm test --prefix tests
 | `save_memory` | `{"content":"Our rental has a stovetop and a microwave, but no oven.","expires_in":"7d"}` |
 | `search_memories` | `{"query":"rental","limit":10}` |
 | `get_memory` | `{"id":"<id returned by save>"}` |
+| `forget_memory` | `{"id":"<id returned by save>"}` |
 
 Each save returns a new `id` and `saved_at` in Unix milliseconds. Lookup returns those fields and the exact original `content`. All tools return structured JSON with a text fallback.
+
+Saving a correction leaves the original intact. Only on explicit request, use `forget_memory` with the exact ID (32 lowercase hexadecimal characters). Success returns `{"absent":true}` even if the ID was already forgotten, expired or unknown. If forgetting fails, the new save still stands. Forgetting cannot erase earlier chats or backups.
 
 Omit `expires_in` for permanent storage. For a fixed lifetime, use a positive whole number followed by `m` (minutes), `h` (hours) or `d` (24-hour days), such as `45m`, `12h` or `7d`. Save, lookup and search matches include `expires_at` in Unix milliseconds for temporary memories. Reads never extend the deadline. At or after that instant, search excludes the memory and lookup reports it as missing.
 
