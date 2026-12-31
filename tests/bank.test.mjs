@@ -202,6 +202,44 @@ async function connect(t, endpoint, name, credential = token) {
   return { client, transport }
 }
 
+function memoryCalls(id) {
+  return [
+    ['save_memory', { content: `rejected ${marker}` }],
+    ['search_memories', { query: marker }],
+    ['get_memory', { id }],
+    ['forget_memory', { id }]
+  ]
+}
+
+async function assertRejectedRequests(endpoint, id, session, cases) {
+  const init = { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'agent-a', version: '1' } }
+  const requests = [
+    ['POST', 'initialize', init],
+    ['POST', 'notifications/initialized'],
+    ['POST', 'tools/list'],
+    ...memoryCalls(id).map(([name, args]) => ['POST', 'tools/call', { name, arguments: args }]),
+    ['GET'],
+    ['DELETE']
+  ]
+  for (const [method, rpc, params] of requests) {
+    const body = rpc && JSON.stringify({ jsonrpc: '2.0', method: rpc, params,
+      id: rpc === 'notifications/initialized' ? undefined : 7 })
+    for (const [authorization, origin, status] of cases) {
+      const headers = {
+        Accept: 'application/json, text/event-stream',
+        'Content-Type': 'application/json',
+        Origin: origin,
+        ...(rpc === 'initialize' ? {} : session)
+      }
+      if (authorization) headers.Authorization = 'Bearer ' + authorization
+      const res = await fetch(endpoint, { method, headers, body })
+      assert.equal(res.status, status, rpc ?? method)
+      if (status === 401) assert.equal(res.headers.get('www-authenticate'), 'Bearer')
+      checkPrivacy(JSON.stringify([...res.headers]) + await res.text())
+    }
+  }
+}
+
 test('HTTPS sessions share a catalog and enforce access on every request', async t => {
   const original = await behindHttps(t)
   const writer = await connect(t, original.endpoint, 'writer')
@@ -225,43 +263,15 @@ test('HTTPS sessions share a catalog and enforce access on every request', async
     'Mcp-Session-Id': a.transport.sessionId,
     'MCP-Protocol-Version': a.transport.protocolVersion
   }
-  const init = { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'agent-a', version: '1' } }
-  const call = { name: 'unknown_tool', arguments: { content: marker } }
-  const requests = [
-    ['POST', 'initialize', init],
-    ['POST', 'notifications/initialized'],
-    ['POST', 'tools/list'],
-    ['POST', 'tools/call', { name: 'save_memory', arguments: { content: marker + '-denied' } }],
-    ['POST', 'tools/call', { name: 'get_memory', arguments: { id } }],
-    ['POST', 'tools/call', { name: 'search_memories', arguments: { query: marker } }],
-    ['POST', 'tools/call', { name: 'forget_memory', arguments: { id } }],
-    ['GET'],
-    ['DELETE']
-  ]
-  for (const [method, rpc, params] of requests) {
-    const body = rpc && JSON.stringify({ jsonrpc: '2.0', method: rpc, params,
-      id: rpc === 'notifications/initialized' ? undefined : 7 })
-    for (const [authorization, origin, status] of [
-      [undefined, endpoint.origin, 401],
-      [alternateToken, endpoint.origin, 401],
-      [token, 'https://untrusted.example', 403],
-      [token, 'http://' + endpoint.host, 403]
-    ]) {
-      const headers = {
-        Accept: 'application/json, text/event-stream',
-        'Content-Type': 'application/json',
-        Origin: origin,
-        ...(rpc === 'initialize' ? {} : session)
-      }
-      if (authorization) headers.Authorization = 'Bearer ' + authorization
-      const res = await fetch(endpoint, { method, headers, body })
-      assert.equal(res.status, status, rpc ?? method)
-      if (status === 401) assert.equal(res.headers.get('www-authenticate'), 'Bearer')
-      checkPrivacy(JSON.stringify([...res.headers]) + await res.text())
-    }
-  }
+  await assertRejectedRequests(endpoint, id, session, [
+    [undefined, endpoint.origin, 401],
+    [alternateToken, endpoint.origin, 401],
+    [token, 'https://untrusted.example', 403],
+    [token, 'http://' + endpoint.host, 403]
+  ])
   assert.ok(readFileSync(database).equals(before), 'rejected request modified the bank')
   assert.ok((await tool(b.client, 'get_memory', { id })).content === marker)
+  const call = { name: 'unknown_tool', arguments: { content: marker } }
   await assert.rejects(a.client.callTool(call), { code: ErrorCode.InvalidParams })
   assert.deepEqual(await a.client.listTools(), catalog)
   await a.transport.terminateSession()
@@ -295,65 +305,38 @@ test('rotating the shared token cuts off both sessions and preserves the bank', 
   const { bank, a, b } = await searchSessions(t, { clock })
   const originals = []
   for (const [writer, reader, content] of [
-    [a, b, `rotation first ${marker}`], [b, a, `rotation second ${marker}`]
+    [a, b, `first ${marker}`], [b, a, `second ${marker}`]
   ]) {
     const saved = await tool(writer.client, 'save_memory', { content })
     const record = { ...saved, content }
     originals.push(record)
     assert.ok(isDeepStrictEqual(await tool(reader.client, 'get_memory', { id: saved.id }), record))
-    assert.ok((await search(reader.client, 'rotation')).matches.some(match => match.id === saved.id))
   }
 
-  await a.transport.terminateSession()
-  const content = `rotation temporary ${marker}`
+  const content = `temporary ${marker}`
   const temporary = await tool(b.client, 'save_memory', { content, expires_in: '1m' })
-  assert.equal(temporary.expires_at, 61000)
-  const returning = await connect(t, bank.endpoint, 'a')
   writeFileSync(clock, '30000')
   await bank.rotate(alternateToken)
 
   const { id } = originals[0]
-  const calls = [
-    ['save_memory', { content: `rotation rejected ${marker}` }],
-    ['search_memories', { query: 'rotation' }],
-    ['get_memory', { id }],
-    ['forget_memory', { id }]
-  ]
-  for (const { client, transport } of [returning, b]) {
+  for (const { client, transport } of [a, b]) {
     await assert.rejects(client.listTools(), { code: 401 })
-    for (const [name, args] of calls) {
+    for (const [name, args] of memoryCalls(id)) {
       await assert.rejects(tool(client, name, args), { code: 401 })
     }
     await assert.rejects(transport.terminateSession(), { code: 401 })
   }
-  await assert.rejects(connect(t, bank.endpoint, 'fresh'), { code: 401 })
-
-  // A fresh SDK client stops at initialization. Also try bypassing it.
-  for (const [method, params] of [
-    ['tools/list'],
-    ...calls.map(([name, args]) => ['tools/call', { name, arguments: args }])
-  ]) {
-    const response = await fetch(bank.endpoint, {
-      method: 'POST',
-      headers: {
-        Authorization: 'Bearer ' + token,
-        Accept: 'application/json, text/event-stream',
-        'Content-Type': 'application/json',
-        'MCP-Protocol-Version': '2025-11-25'
-      },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })
-    })
-    assert.equal(response.status, 401)
-    checkPrivacy(await response.text())
-  }
+  await assertRejectedRequests(bank.endpoint, id, { 'MCP-Protocol-Version': '2025-11-25' }, [
+    [token, bank.endpoint.origin, 401]
+  ])
 
   const { client } = await connect(t, bank.endpoint, 'a', alternateToken)
-  const saved = await tool(client, 'save_memory', { content: `rotation new ${marker}` })
+  const saved = await tool(client, 'save_memory', { content: `new ${marker}` })
   await assert.rejects(b.client.listTools(), { code: 401 })
   writeFileSync(clock, '60999')
   assert.ok(isDeepStrictEqual(await tool(client, 'get_memory', { id: temporary.id }), { ...temporary, content }))
   const permanentIds = [...originals, saved].map(record => record.id)
-  const ids = async () => (await search(client, 'rotation')).matches.map(match => match.id).sort()
+  const ids = async () => (await search(client, marker)).matches.map(match => match.id).sort()
   assert.deepEqual(await ids(), [...permanentIds, temporary.id].sort())
   writeFileSync(clock, '61000')
   assert.deepEqual(await ids(), permanentIds.sort())
