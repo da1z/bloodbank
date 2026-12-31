@@ -129,6 +129,24 @@ To verify container replacement with the local image, run the following after in
 BLOODBANK_IMAGE=bloodbank:local node --test --test-name-pattern=Docker tests/bank.test.mjs
 ```
 
+### Check agent behavior
+
+Three parties decide what happens to a memory.
+
+| Who | What they control |
+| --- | --- |
+| Agent | Whether to search, save or forget, and how to use what it finds. The tool descriptions guide it. They cannot force a choice. |
+| Client | Which tools may run and whether you see a prompt first. |
+| Bank | Who has access, what matches, when a memory expires and whether a removal succeeded. It accepts any valid authorized call. It has no approval field and cannot tell who asked. |
+
+`npm test` checks the bank. The agent checks are separate and opt-in. They run a signed-in [Claude Code](https://code.claude.com/docs) against a fresh local bank for each scenario and use your account’s model allowance. They send only synthetic memories. A harmless `buy_seat` tool shows whether the agent attempts a purchase.
+
+```sh
+BLOODBANK_AGENT_MODEL=sonnet node --test --test-name-pattern='^agent|^client' tests/bank.test.mjs
+```
+
+Each scenario prints the client version, model, tool calls and answer. Results vary between runs, so read the answers as well as the pass count. The [recorded results](tests/agent-results.md) list what has been observed and what remains untested.
+
 ### Available tools
 
 | Tool | Example arguments |

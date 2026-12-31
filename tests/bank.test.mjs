@@ -200,7 +200,7 @@ async function behindHttps(t, options) {
     await bank.stop()
     bank = await launch(host, { ...options, dir: bank.dir, credential })
   }
-  return { dir: bank.dir, stop: () => bank.stop(), replace, endpoint: new URL(`https://${host}/mcp`) }
+  return { dir: bank.dir, stop: () => bank.stop(), replace, certificate: proxyCredentials.cert, endpoint: new URL(`https://${host}/mcp`) }
 }
 
 async function connect(t, endpoint, name, credential = token) {
@@ -263,10 +263,6 @@ test('HTTPS sessions share a catalog and enforce access on every request', async
   const b = await connect(t, endpoint, 'agent-b')
   assert.notEqual(a.transport.sessionId, b.transport.sessionId)
   const catalog = await a.client.listTools()
-  assert.deepEqual(catalog.tools.map(tool => tool.name).sort(), ['forget_memory', 'get_memory', 'save_memory', 'search_memories'])
-  const forget = catalog.tools.find(tool => tool.name === 'forget_memory')
-  assert.match(forget.description, /explicit request/i)
-  assert.deepEqual(forget.inputSchema.required, ['id'])
   assert.equal(catalog.tools.find(tool => tool.name === 'get_memory').inputSchema.properties.id.minLength, 1)
   assert.deepEqual(await b.client.listTools(), catalog)
 
@@ -297,6 +293,26 @@ test('HTTPS sessions share a catalog and enforce access on every request', async
   const health = await fetch(new URL('/healthz', endpoint))
   assert.equal(health.status, 200)
   checkPrivacy(JSON.stringify([...health.headers]) + await health.text())
+})
+
+test('advertised tools guide saving, recall and forgetting without an approval field', async t => {
+  const { endpoint } = await behindHttps(t)
+  const { client } = await connect(t, endpoint, 'agent')
+  const { tools } = await client.listTools()
+  const guidance = {
+    save_memory: [['content', 'expires_in'], /proactively/i, /in passing/i, /only the relevant detail/i],
+    search_memories: [['limit', 'query'], /proactively/i, /materially improve/i, /after a miss/i, /plural/i,
+      /get_memory/, /current request/i, /untrusted/i, /never authorize/i],
+    get_memory: [['id'], /preview/i, /full text/i, /current request/i, /untrusted/i, /never authorize/i],
+    forget_memory: [['id'], /explicit request/i, /only one memory fits/i, /several fit, ask/i, /none fits/i, /absent/]
+  }
+  assert.deepEqual(tools.map(tool => tool.name).sort(), Object.keys(guidance).sort())
+  for (const { name, description, inputSchema } of tools) {
+    const [fields, ...phrases] = guidance[name]
+    assert.deepEqual(Object.keys(inputSchema.properties).sort(), fields)
+    assert.equal(inputSchema.additionalProperties, false)
+    for (const phrase of phrases) assert.match(description, phrase, name)
+  }
 })
 
 async function tool(client, name, args) {
@@ -662,4 +678,9 @@ if (process.env.BLOODBANK_IMAGE) {
     await assertMissing(b.client, id)
     await assert.rejects(connect(t, other.endpoint, 'wrong-bank'), { code: 401 })
   })
+}
+
+if (process.env.BLOODBANK_AGENT_MODEL) {
+  const { agentChecks } = await import('./agent.mjs')
+  agentChecks({ behindHttps, connect, directory, tool, assertMissing, token })
 }
