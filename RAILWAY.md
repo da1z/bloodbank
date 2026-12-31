@@ -19,3 +19,23 @@ Leave test variables unset. Check that the deployed service reads the repository
 ## Before publishing
 
 Follow the [owner walkthrough](README.md#set-up-your-bank) from two clean installs. Record the revision, region, client versions, inputs, elapsed time, pass counts and undocumented steps. Verify different credentials and isolated storage, denied cross-bank access, and zero private data in public pages or logs. Replace the service and check that the token, saved records and deadlines survive. Keep secrets, private addresses and memory text out of reports.
+
+## Validation record for 2026-12-30
+
+**Release on hold.** The owner authorized local checks only. No Railway account was used, no charges were incurred and no template or button was published. Hosted installations completed 0 of 2. Setup time, required inputs and undocumented steps remain unmeasured.
+
+The local [setup preview](README.md#set-up-your-bank) puts costs, client requirements and whole-bank access before signup. At review time GitHub `main` was at `575fad8`. It lacked both the candidate and the `#try-the-handoff` section linked from the welcome page. Make the candidate available to Railway and verify that link from the staged walkthrough before testing the route.
+
+### Local evidence
+
+Tested a clean archive of `abc2026` on macOS 26.6.2 arm64 with Blood 0.0.28, Node.js 24.18.0 and MCP TypeScript SDK 1.32.3 (protocol 2025-11-25). Used only disposable data and locally generated credentials.
+
+- Ran the [contributor checks](README.md#development-setup-and-mcp-tools) and release build. Blood check passed, Blood tests passed 1/1 and native integration tests passed 23/23.
+- Ran a separate two-bank rehearsal through local HTTPS proxies. Session A saved the seven-day sample and a permanent control. Session B searched by the sample keyword alone, then fetched the result by ID and matched the exact text. After replacement, a fresh session retrieved both records with unchanged metadata.
+- Checked both banks for isolation. Each rejected the other's token and missing credentials with 401 and a disallowed origin with 403. Rejected writes left the control search unchanged. Neither bank returned the other bank's control by ID. No credential or control markers appeared in the checked public responses or service logs.
+
+### Remaining release gates
+
+1. Obtain approval for the source push, Railway workspace, draft template and spending limit for two disposable installations.
+2. Run the walkthrough above from a clean session for each installation without developer tools. Check Railway-generated secrets, separate volumes, managed HTTPS, readiness, access denial, public responses and hosted logs. Repeat the handoff and redeploy checks. Record each result and any extra steps. Local SDK results establish no named app support.
+3. Submit the hosted evidence for owner review. Only after all checks pass and the owner approves publication, publish the template and button and repeat the published route from a clean session.
