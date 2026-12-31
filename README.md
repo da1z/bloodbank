@@ -118,7 +118,7 @@ Check `GET /healthz` for HTTP 200. The process exits on invalid startup configur
 
 ### Verify the connection
 
-With Node.js 24.5 or later, OpenSSL on the PATH and Bash at `/bin/bash` for the file-size limit test, run the following after building. The suite sets `BLOODBANK_TEST_STORAGE=1` to allow ordinary temporary directories on a loopback listener. Deadline tests also set `BLOODBANK_TEST_CLOCK` to a file containing Unix milliseconds. Leave both variables unset for real banks. Tests use synthetic credentials and a local HTTPS proxy. All cleartext traffic stays on loopback.
+With Node.js 24.5 or later, OpenSSL on the PATH and Bash at `/bin/bash` for the file-size limit test, run the following after building. The suite sets `BLOODBANK_TEST_STORAGE=1` to allow ordinary temporary directories on a loopback listener. Deadline tests also set `BLOODBANK_TEST_CLOCK` to a file containing Unix milliseconds. Leave both variables unset for real banks. Tests use synthetic credentials and a local HTTPS proxy. Native tests keep cleartext traffic on loopback. Docker tests publish only to loopback and also send HTTP over the Docker bridge. Use a trusted local Docker environment.
 
 ```sh
 npm ci --prefix tests

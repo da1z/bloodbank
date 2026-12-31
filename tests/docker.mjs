@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { setTimeout as delay } from 'node:timers/promises'
 
 function docker(args, credential) {
   const run = spawnSync('docker', args, {
@@ -12,12 +11,18 @@ function docker(args, credential) {
   return run
 }
 
-export function containers(t, checkPrivacy) {
+export function containers(t, checkPrivacy, waitForReady) {
   const volumes = []
   const running = new Set()
   t.after(() => {
-    for (const id of running) stop(id)
-    for (const name of volumes) docker(['volume', 'rm', name])
+    const errors = []
+    for (const id of running) {
+      try { stop(id) } catch (error) { errors.push(error) }
+    }
+    for (const name of volumes) {
+      try { docker(['volume', 'rm', name]) } catch (error) { errors.push(error) }
+    }
+    if (errors.length) throw new AggregateError(errors, 'Docker cleanup failed')
   })
 
   function volume() {
@@ -53,18 +58,8 @@ export function containers(t, checkPrivacy) {
   async function start(host, options) {
     const id = launch(host, options)
     const port = Number(docker(['port', id, '8181/tcp']).stdout.split(':')[1])
-    for (let i = 0; i < 100; i++) {
-      const res = await fetch(`http://127.0.0.1:${port}/healthz`, { signal: AbortSignal.timeout(500) }).catch(() => null)
-      if (res) {
-        const body = await res.text()
-        checkPrivacy(body)
-        assert.equal(res.status, 200)
-        assert.equal(body, 'ready\n')
-        return { dir: options.dir, port, stop: () => stop(id) }
-      }
-      await delay(100)
-    }
-    assert.fail('container readiness timed out')
+    await waitForReady(port)
+    return { dir: options.dir, port, stop: () => stop(id) }
   }
 
   return { volume, rejectsStartup, start }

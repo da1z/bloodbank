@@ -120,14 +120,21 @@ async function start(t, host = 'localhost', { dir = join(directory(t), 'data'), 
     checkPrivacy(logs)
   })
 
+  const url = await waitForReady(port, child)
+  return { url, dir, port, stop: async () => { child.kill('SIGKILL'); await closed } }
+}
+
+async function waitForReady(port, child) {
   const url = `http://${loopback}:${port}`
   for (let i = 0; i < 100; i++) {
-    assert.equal(child.exitCode, null, 'service exited during startup')
-    const res = await fetch(url + '/healthz').catch(() => null)
+    if (child) assert.equal(child.exitCode, null, 'service exited during startup')
+    const res = await fetch(url + '/healthz', { signal: AbortSignal.timeout(1000) }).catch(() => null)
     if (res) {
       assert.equal(res.status, 200)
-      assert.equal(await res.text(), 'ready\n')
-      return { url, dir, port, stop: async () => { child.kill('SIGKILL'); await closed } }
+      const body = await res.text()
+      checkPrivacy(body)
+      assert.equal(body, 'ready\n')
+      return url
     }
     await delay(50)
   }
@@ -159,15 +166,22 @@ test('readiness fails if the database is replaced on the same volume', async t =
   assert.equal((await fetch(url + '/healthz')).status, 503)
 })
 
-// Terminate TLS outside Blood. Only the private hop uses plain HTTP.
-async function behindHttps(t, options) {
+// Both banks must stay trusted when a client opens a fresh TLS connection.
+let proxyCredentials
+function createCredentials(t) {
   const keyPath = join(directory(t), 'key.pem')
   const cert = execFileSync('openssl', [
     'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-keyout', keyPath,
     '-subj', '/CN=localhost', '-addext', `subjectAltName=IP:${loopback}`
   ], { encoding: 'utf8', stdio: 'pipe' })
   setDefaultCACertificates([cert])
-  const proxy = httpsServer({ cert, key: readFileSync(keyPath) }, (req, res) => {
+  return { cert, key: readFileSync(keyPath) }
+}
+
+// Terminate TLS outside Blood. Only the private hop uses plain HTTP.
+async function behindHttps(t, options) {
+  proxyCredentials ??= createCredentials(t)
+  const proxy = httpsServer(proxyCredentials, (req, res) => {
     const upstream = request({
       host: loopback, port: bank.port, method: req.method, path: req.url, headers: req.headers
     }, reply => {
@@ -622,14 +636,14 @@ test('upgrading an existing bank preserves permanent memories alongside new dead
 if (process.env.BLOODBANK_IMAGE) {
   const { containers } = await import('./docker.mjs')
   test('Docker rejects missing credentials, missing storage and read-only storage', t => {
-    const { volume, rejectsStartup } = containers(t, checkPrivacy)
+    const { volume, rejectsStartup } = containers(t, checkPrivacy, waitForReady)
     rejectsStartup({ dir: volume() })
     rejectsStartup({ credential: token })
     rejectsStartup({ credential: token, dir: volume(), readOnly: true })
   })
 
   test('Docker replacement preserves acknowledged memories and isolates separate volumes', async t => {
-    const { volume, start } = containers(t, checkPrivacy)
+    const { volume, start } = containers(t, checkPrivacy, waitForReady)
     const bank = await behindHttps(t, { start, dir: volume(), credential: token })
     const a = await connect(t, bank.endpoint, 'a')
     const records = []
