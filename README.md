@@ -50,6 +50,40 @@ The plan is to offer a **Deploy on Railway** button. You’ll sign in to Railway
 
 We’re looking at Claude, Grok Bot and ChatGPT. **None has been tested with Bloodbank yet.** Each app has different connection options. See the [compatibility notes](https://github.com/da1z/bloodbank/issues/3) for what we know so far.
 
+## Run with Docker
+
+Build from this checkout on Linux ARM64 or x86-64 with Docker. The image verifies the Blood 0.0.28 compiler download, fetches locked dependencies and runs the Blood checks and tests. The host does not need a Blood installation.
+
+For a local trial, run these commands in one shell with OpenSSL available. Keep the generated token in a password manager if you intend to reuse this bank. For hosting, supply a unique token through your host’s secret settings and set `BLOODBANK_HOST` to the public hostname.
+
+```sh
+docker build -t bloodbank:local .
+docker volume create bloodbank-data
+export BLOODBANK_TOKEN="$(openssl rand -hex 32)"
+export BLOODBANK_HOST=localhost:8080
+start_bank() {
+  docker run -d --name bloodbank -p 127.0.0.1:8080:8080 \
+    -e BLOODBANK_TOKEN -e BLOODBANK_HOST -e PORT=8080 \
+    --mount type=volume,source=bloodbank-data,target=/data bloodbank:local
+}
+start_bank
+curl --retry 5 --retry-connrefused -fsS http://127.0.0.1:8080/healthz
+```
+
+Wait for `ready`. Use plain HTTP only for local testing. For remote access, terminate HTTPS at the host, forward to the private listener on `PORT`, preserve Host, Origin, Authorization and MCP headers, and disable credential and request body logging. Connect assistants to `https://<public-host>/mcp`.
+
+Keep one writer per bank. Mount a private persistent volume at `/data` on a different filesystem from the container root. Docker initializes an empty named volume with the image’s directory permissions. For pre-provisioned storage, grant UID 10001 read and write access to the directory and its files and traversal access to the directory. Keep the database and all sidecars together. A missing mount or unwritable storage prevents startup.
+
+To replace the application, build the new image under the same tag first. In the same shell, keep the token and named volume unchanged.
+
+```sh
+docker build -t bloodbank:local .
+docker stop bloodbank && docker rm bloodbank && start_bank
+curl --retry 5 --retry-connrefused -fsS http://127.0.0.1:8080/healthz
+```
+
+Expect brief downtime between stopping the old container and readiness. Reinitialize each MCP session. A separate bank needs its own fresh volume, token, container name and host address.
+
 ## For contributors
 
 Bloodbank is being built in [Blood](https://github.com/anomalyco/blood) as a self-hosted [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server. Start with the [contributor instructions](AGENTS.md), [decision map](https://github.com/da1z/bloodbank/issues/1) and [open implementation tickets](https://github.com/da1z/bloodbank/issues?q=is%3Aissue%20is%3Aopen%20label%3Aready-for-agent).
@@ -89,6 +123,12 @@ With Node.js 24.5 or later, OpenSSL on the PATH and Bash at `/bin/bash` for the 
 ```sh
 npm ci --prefix tests
 npm test --prefix tests
+```
+
+To verify container replacement with the local image, run the following after installing the test dependencies. This uses disposable volumes, a local HTTPS proxy and synthetic credentials. It forces removal after acknowledged saves, reconnects to verify every record and checks isolation in both directions.
+
+```sh
+BLOODBANK_IMAGE=bloodbank:local node --test --test-name-pattern=Docker tests/bank.test.mjs
 ```
 
 ### Available tools

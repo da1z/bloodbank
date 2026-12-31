@@ -1,0 +1,9 @@
+*
+!package.blood
+!package.lock
+!main.blood
+!app.blood
+!app_tests.blood
+!memories.blood
+!search.blood
+!storage.blood

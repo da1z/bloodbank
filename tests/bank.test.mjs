@@ -182,12 +182,13 @@ async function behindHttps(t, options) {
     proxy.close()
     proxy.closeAllConnections()
   })
-  let bank = await start(t, host, options)
-  async function rotate(credential) {
+  const launch = options?.start ?? start.bind(null, t)
+  let bank = await launch(host, options)
+  async function replace(credential) {
     await bank.stop()
-    bank = await start(t, host, { ...options, dir: bank.dir, credential })
+    bank = await launch(host, { ...options, dir: bank.dir, credential })
   }
-  return { dir: bank.dir, stop: () => bank.stop(), rotate, endpoint: new URL(`https://${host}/mcp`) }
+  return { dir: bank.dir, stop: () => bank.stop(), replace, endpoint: new URL(`https://${host}/mcp`) }
 }
 
 async function connect(t, endpoint, name, credential = token) {
@@ -316,7 +317,7 @@ test('rotating the shared token cuts off both sessions and preserves the bank', 
   const content = `temporary ${marker}`
   const temporary = await tool(b.client, 'save_memory', { content, expires_in: '1m' })
   writeFileSync(clock, '30000')
-  await bank.rotate(alternateToken)
+  await bank.replace(alternateToken)
 
   const { id } = originals[0]
   for (const { client, transport } of [a, b]) {
@@ -617,3 +618,38 @@ test('upgrading an existing bank preserves permanent memories alongside new dead
     { ...saved, preview: 'legacy' }, { id: 'old', saved_at: 100, preview: 'legacy' }
   ])
 })
+
+if (process.env.BLOODBANK_IMAGE) {
+  const { containers } = await import('./docker.mjs')
+  test('Docker rejects missing credentials, missing storage and read-only storage', t => {
+    const { volume, rejectsStartup } = containers(t, checkPrivacy)
+    rejectsStartup({ dir: volume() })
+    rejectsStartup({ credential: token })
+    rejectsStartup({ credential: token, dir: volume(), readOnly: true })
+  })
+
+  test('Docker replacement preserves acknowledged memories and isolates separate volumes', async t => {
+    const { volume, start } = containers(t, checkPrivacy)
+    const bank = await behindHttps(t, { start, dir: volume(), credential: token })
+    const a = await connect(t, bank.endpoint, 'a')
+    const records = []
+    for (const content of [`  ${marker} 窓\n`, `café ${marker}`, `café ${marker}`]) {
+      const { id, saved_at } = await tool(a.client, 'save_memory', { content })
+      assert.ok(Number.isSafeInteger(saved_at))
+      assert.ok(!records.some(record => record.id === id))
+      records.push({ id, saved_at, content })
+    }
+    await bank.replace(token)
+    const b = await connect(t, bank.endpoint, 'b')
+    const other = await behindHttps(t, { start, dir: volume(), credential: alternateToken })
+    const c = await connect(t, other.endpoint, 'c', alternateToken)
+    for (const record of records) {
+      const actual = await tool(b.client, 'get_memory', { id: record.id })
+      assert.ok(isDeepStrictEqual(actual, record))
+      await assertMissing(c.client, record.id)
+    }
+    const { id } = await tool(c.client, 'save_memory', { content: marker })
+    await assertMissing(b.client, id)
+    await assert.rejects(connect(t, other.endpoint, 'wrong-bank'), { code: 401 })
+  })
+}
