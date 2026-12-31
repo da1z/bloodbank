@@ -683,7 +683,7 @@ if (process.env.BLOODBANK_IMAGE) {
 
   test('Docker replacement preserves acknowledged memories and isolates separate volumes', async t => {
     const { volume, start } = containers(t, checkPrivacy, waitForReady)
-    const bank = await behindHttps(t, { start, dir: volume(), credential: token })
+    const bank = await behindHttps(t, { start, dir: volume(), credential: token, rootVolume: true })
     const a = await connect(t, bank.endpoint, 'a')
     const records = []
     for (const content of [`  ${marker} 窓\n`, `café ${marker}`]) {

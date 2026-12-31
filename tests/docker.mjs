@@ -29,10 +29,12 @@ export function containers(t, checkPrivacy, waitForReady) {
     return name
   }
 
-  function launch(host, { dir, credential, readOnly }) {
+  function launch(host, { dir, credential, readOnly, rootVolume }) {
     const args = ['run', '-d', '-p', '127.0.0.1::8181', '-e', 'PORT=8181',
       '-e', 'BLOODBANK_HOST=' + host, '-e', 'BLOODBANK_TOKEN']
-    if (dir) args.push('-v', dir + ':/data' + (readOnly ? ':ro' : ''))
+    // Model Railway's root-owned mount without copying permissions from the image.
+    if (rootVolume) args.push('--user', '0', '-v', dir + ':/data:nocopy')
+    else if (dir) args.push('-v', dir + ':/data' + (readOnly ? ':ro' : ''))
     const id = docker([...args, process.env.BLOODBANK_IMAGE], credential).stdout.trim()
     running.add(id)
     return id
@@ -57,6 +59,11 @@ export function containers(t, checkPrivacy, waitForReady) {
     const id = launch(host, options)
     const port = Number(docker(['port', id, '8181/tcp']).stdout.split(':')[1])
     await waitForReady(port)
+    if (options.rootVolume) {
+      const status = docker(['exec', id, 'cat', '/proc/1/status']).stdout
+      assert.match(status, /^Uid:\s+(?:10001\s+){3}10001$/m)
+      assert.match(status, /^Gid:\s+(?:10001\s+){3}10001$/m)
+    }
     return { dir: options.dir, port, stop: () => stop(id) }
   }
 

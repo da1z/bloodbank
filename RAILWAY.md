@@ -2,7 +2,7 @@
 
 Prepare a draft in the [Railway template editor](https://docs.railway.com/templates/create). Keep the template and deployment link unpublished until hosted validation passes.
 
-1. Add one GitHub service named Bloodbank from `da1z/bloodbank` at the candidate revision. Use the repository root and [railway.toml](railway.toml). It selects the Dockerfile, one replica and the [health check](https://docs.railway.com/deployments/healthchecks) at `/healthz`.
+1. Add one GitHub service named Bloodbank from `da1z/bloodbank` at the candidate revision. Use the repository root so Railway detects the [Dockerfile](Dockerfile). Leave the build and start commands blank. Keep one replica and set the [health check](https://docs.railway.com/deployments/healthchecks) path to `/healthz`.
 2. Attach a new private [persistent volume](https://docs.railway.com/volumes) at `/data` for each installation. Keep one writer. Allow downtime during replacement.
 3. Enable [public networking](https://docs.railway.com/networking/public-networking) with a generated Railway domain and managed HTTPS. Route to port 8080. Keep request bodies and authorization headers out of logs.
 4. Set these service variables in the template. Use the expressions literally. Do not copy values from a running bank.
@@ -12,9 +12,9 @@ Prepare a draft in the [Railway template editor](https://docs.railway.com/templa
 | `PORT` | `8080` | Match the domain target and health probe. The image binds to all container interfaces. |
 | `BLOODBANK_HOST` | `${{RAILWAY_PUBLIC_DOMAIN}}` | Use the service’s [generated hostname](https://docs.railway.com/variables/reference) without a scheme or path. |
 | `BLOODBANK_TOKEN` | `${{secret(64, "abcdef0123456789")}}` | Generate a fresh token once per install. Keep the value accessible to the owner under **Variables** and stable on redeploy. |
-| `RAILWAY_RUN_UID` | `0` | Railway mounts volumes as root. The [start command](https://docs.railway.com/deployments/start-command) sets directory ownership and permissions, then drops to UID and GID 10001 before starting Bloodbank. |
+| `RAILWAY_RUN_UID` | `0` | Railway mounts volumes as root. The image entrypoint sets directory ownership and permissions, then drops to UID and GID 10001 before starting Bloodbank. |
 
-Leave test variables unset. Check that the deployed service reads the repository config and the generated domain resolves before connecting. A missing mount or credential must prevent readiness.
+Leave test variables unset. Check that Railway built the repository Dockerfile and the generated domain resolves before connecting. A missing mount or credential must prevent readiness.
 
 ## Before publishing
 
@@ -32,7 +32,7 @@ Tested a clean archive of `abc2026` on macOS 26.6.2 arm64 with Blood 0.0.28, Nod
 
 - Ran the [contributor checks](README.md#for-contributors) and release build. Blood check passed, Blood tests passed 1/1 and native integration tests passed 23/23.
 - Built the Dockerfile on Linux arm64 with Docker Engine 29.5.2. Both [Docker checks](README.md#verify-the-connection) passed (2/2).
-- Ran a separate two-bank rehearsal through local HTTPS proxies, once natively and once in Docker (2/2). For the Docker run, started each container as root with the start command from [railway.toml](railway.toml), port 8080 and a fresh named volume mounted at `/data` with `nocopy`. Reused the same volume and token on replacement.
+- Ran a separate two-bank rehearsal through local HTTPS proxies, once natively and once in Docker (2/2). For the Docker run, started each container as root with the start command from [the original railway.toml](https://github.com/da1z/bloodbank/blob/abc2026bccee0a5c2d04f63142a451893d4ead25/railway.toml), port 8080 and a fresh named volume mounted at `/data` with `nocopy`. Reused the same volume and token on replacement.
 - Session A saved the seven-day sample and a permanent control. Session B searched by the sample keyword alone, then fetched the result by ID and matched the exact text. After replacement, a fresh session retrieved both records with unchanged metadata.
 - Checked both banks for isolation. Each rejected the other's token and missing credentials with 401 and a disallowed origin with 403. Rejected writes left the control search unchanged. Neither bank returned the other bank's control by ID. No credential or control markers appeared in the checked public responses or service logs.
 

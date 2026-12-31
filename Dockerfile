@@ -22,4 +22,10 @@ RUN install -d -m 0700 -o 10001 -g 10001 /data
 COPY --from=build /bloodbank /usr/local/bin/bloodbank
 USER 10001:10001
 ENV BLOODBANK_BIND=0.0.0.0
-ENTRYPOINT ["/usr/local/bin/bloodbank"]
+# Railway starts as root to prepare its volume. Local Docker runs as 10001.
+ENTRYPOINT ["sh", "-ec", "if [ \"$(id -u)\" = 0 ]; then \
+    chown 10001:10001 /data; \
+    chmod 0700 /data; \
+    exec setpriv --reuid=10001 --regid=10001 --clear-groups /usr/local/bin/bloodbank; \
+    fi; \
+    exec /usr/local/bin/bloodbank"]
