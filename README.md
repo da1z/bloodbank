@@ -1,10 +1,77 @@
-# Bloodbank
+<a id="readme-top"></a>
+
+<!-- PROJECT SHIELDS -->
+[![Contributors][contributors-shield]][contributors-url]
+[![Forks][forks-shield]][forks-url]
+[![Stargazers][stars-shield]][stars-url]
+[![Issues][issues-shield]][issues-url]
+[![MIT License][license-shield]][license-url]
+
+<!-- PROJECT LOGO -->
+<br />
+<div align="center">
+  <a href="https://github.com/da1z/bloodbank">
+    <img src="favicon.svg" alt="Bloodbank logo" width="80" height="80">
+  </a>
+
+  <h1 align="center">Bloodbank</h1>
+
+  <p align="center">
+    A private memory bank for your AI assistants
+    <br />
+    <a href="#getting-started"><strong>Get started »</strong></a>
+    <br />
+    <br />
+    <a href="#usage">See Examples</a>
+    &middot;
+    <a href="https://github.com/da1z/bloodbank/issues/new?labels=bug">Report Bug</a>
+    &middot;
+    <a href="https://github.com/da1z/bloodbank/issues/new?labels=enhancement">Request Feature</a>
+  </p>
+</div>
+
+<!-- TABLE OF CONTENTS -->
+<details>
+  <summary>Table of Contents</summary>
+  <ol>
+    <li>
+      <a href="#about-the-project">About The Project</a>
+      <ul>
+        <li><a href="#from-planning-a-trip-to-making-dinner">From planning a trip to making dinner</a></li>
+        <li><a href="#built-with">Built With</a></li>
+      </ul>
+    </li>
+    <li>
+      <a href="#getting-started">Getting Started</a>
+      <ul>
+        <li><a href="#set-up-your-bank">Set up your bank</a></li>
+        <li><a href="#run-with-docker">Run with Docker</a></li>
+      </ul>
+    </li>
+    <li>
+      <a href="#usage">Usage</a>
+      <ul>
+        <li><a href="#what-would-you-like-to-remember">What would you like to remember?</a></li>
+        <li><a href="#who-can-see-my-memories">Who can see my memories?</a></li>
+        <li><a href="#how-do-i-withdraw-access">How do I withdraw access?</a></li>
+      </ul>
+    </li>
+    <li><a href="#roadmap">Roadmap</a></li>
+    <li><a href="#contributing">Contributing</a></li>
+    <li><a href="#license">License</a></li>
+    <li><a href="#contact">Contact</a></li>
+    <li><a href="#acknowledgments">Acknowledgments</a></li>
+  </ol>
+</details>
+
+<!-- ABOUT THE PROJECT -->
+## About The Project
 
 Bloodbank is a private memory bank for your AI assistants. One assistant can save a useful detail so another can pick up where you left off.
 
 **Still in development.** The examples below show how Bloodbank will work. Connected agents can save permanent or temporary memories, search by keyword, and read or forget individual memories by ID. [Preview the Railway setup](#set-up-your-bank). [Follow progress on GitHub](https://github.com/da1z/bloodbank/issues?q=is%3Aissue%20is%3Aopen%20label%3Abloodbank-v1).
 
-## From planning a trip to making dinner
+### From planning a trip to making dinner
 
 While planning a vacation, you ask one assistant to save a note.
 
@@ -16,35 +83,32 @@ Later, at the grocery store, you open a different assistant connected to the sam
 
 It finds the kitchen note and suggests a one-pot lemon and spinach pasta you can cook on the stovetop. You didn’t have to find the original chat or explain the kitchen setup again.
 
-## What would you like to remember?
+### Built With
 
-| You ask | How long it stays in Bloodbank |
-| --- | --- |
-| “Remember that I prefer recipes in grams.” | Indefinitely |
-| “For the next 15 minutes, remember that I parked on level 3 near the blue elevators.” | 15 minutes |
-| “For the next two hours, remember that we’re meeting at the museum’s side entrance.” | 2 hours |
-| “Remember our rental’s kitchen setup for a week.” | 7 days |
+* [![Blood][blood-shield]][blood-url]
+* [![Model Context Protocol][mcp-shield]][mcp-url]
+* [![SQLite][sqlite-shield]][sqlite-url]
+* [![Docker][docker-shield]][docker-url]
 
-An assistant can search your saved notes by keyword or look up a specific memory. Once a memory expires, neither method will return it. Copies may still exist on disk, in backups or in chats where an assistant already used it.
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
 
-## Who can see my memories?
+<!-- GETTING STARTED -->
+## Getting Started
 
-Before you connect an assistant, check its tool permissions. It can save details on its own initiative or when you ask. Your client controls whether you see an approval prompt. Bloodbank does not automatically import chat history.
+Hosting on Railway will need no developer tools once its button is published. To try Bloodbank today, [run it with Docker](#run-with-docker).
 
-**Every assistant you connect can read, add and delete memories across the whole bank.** Only connect services you trust with everything you save. Your access token works like a password. Keep it in the app’s connection settings and out of your chats.
-
-## Set up your bank
+### Set up your bank
 
 **The Railway button is waiting for a clean installation test.** This is a preview of the setup. Wait for the button before signing up for Bloodbank hosting.
 
-### Before you sign up
+#### Before you sign up
 
 - [Railway Hobby](https://docs.railway.com/pricing/plans) costs at least US$5 a month, including $5 of usage. Compute, network traffic and storage above that allowance cost extra.
 - Check that your assistant’s app lets you add a remote MCP server over HTTPS with Streamable HTTP, a private Bearer token and support for MCP version 2025-11-25. You need two independent sessions. One compatible app is enough. We haven’t verified this hosted setup in any chat app.
 - Every assistant you connect can read, save and delete memories throughout the bank. It may save details on its own initiative. Review the app’s tool permissions and approval prompts. Only connect assistants you trust with the whole bank.
 - A memory stays until forgotten unless you give it a lifetime. The clock starts when it’s saved. Reading it never extends the deadline. Forgetting or expiration stops future retrieval from the bank, but earlier copies can remain in chats, on disk or in backups.
 
-### Deploy and connect
+#### Deploy and connect
 
 1. Once available, choose **Deploy on Railway** here. Sign in or create a Railway account. Choose your personal workspace, select Hobby and follow Railway’s billing prompts to add a payment method. Review the charges before confirming.
 2. Review the Bloodbank template. Expect one service with persistent storage and an automatically generated token. Leave the defaults in place and choose **Deploy**. Wait until the deployment is active.
@@ -52,7 +116,7 @@ Before you connect an assistant, check its tool permissions. It can save details
 4. In the app’s connection settings, add a remote MCP server using Streamable HTTP. Copy the HTTPS address through the domain and add `/mcp` at the end. For example, `https://bank.example.org/mcp` uses a sample domain.
 5. In Railway, select the Bloodbank service, open **Variables** and copy the generated value of `BLOODBANK_TOKEN`. Paste it only into the app’s private Bearer token field. Keep it out of chats, URLs and logs. Connect and look for four memory tools. Use the same settings for a second session if needed.
 
-### Try the handoff
+#### Try the handoff
 
 In the first session, ask your assistant to save a harmless note.
 
@@ -64,18 +128,7 @@ Wait for the save to succeed. Open an independent session with no shared chat hi
 
 If the second session returns the same sentence, setup is complete.
 
-## How do I withdraw access?
-
-Disconnecting one assistant leaves the shared token valid everywhere else. To withdraw access, change the token for the whole bank. This briefly interrupts all assistants.
-
-1. Stop the running Bloodbank instance. Editing a secret alone leaves the old token working until the old process stops.
-2. Generate a fresh random token in a password manager (for example, 32 random bytes encoded as hex). Replace `BLOODBANK_TOKEN` in your host’s secret settings. Keep both tokens out of chats, URLs, command history and logs.
-3. Start one instance with the new secret, the same address and the same persistent volume. Keep the data directory unchanged. Once the bank is ready, even existing sessions using the old token receive HTTP 401.
-4. Update the Bearer token in each trusted assistant’s private connection settings and reconnect to start a new session. Leave the others disconnected. If two assistants share a connection, separate them before giving one the new token.
-
-Rotation preserves memory IDs, text, save times and original expiration times. It cannot erase copies an assistant already retrieved.
-
-## Run with Docker
+### Run with Docker
 
 Build from this checkout on Linux ARM64 or x86-64 with Docker. The image verifies the Blood 0.0.28 compiler download, fetches locked dependencies and runs the Blood checks and tests. The host does not need a Blood installation.
 
@@ -107,7 +160,56 @@ docker stop bloodbank && docker rm bloodbank && start_bank
 
 Expect brief downtime between stopping the old container and readiness. Reinitialize each MCP session. A separate bank needs its own fresh volume, token, container name and host address.
 
-## For contributors
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+<!-- USAGE EXAMPLES -->
+## Usage
+
+### What would you like to remember?
+
+| You ask | How long it stays in Bloodbank |
+| --- | --- |
+| “Remember that I prefer recipes in grams.” | Indefinitely |
+| “For the next 15 minutes, remember that I parked on level 3 near the blue elevators.” | 15 minutes |
+| “For the next two hours, remember that we’re meeting at the museum’s side entrance.” | 2 hours |
+| “Remember our rental’s kitchen setup for a week.” | 7 days |
+
+An assistant can search your saved notes by keyword or look up a specific memory. Once a memory expires, neither method will return it. Copies may still exist on disk, in backups or in chats where an assistant already used it.
+
+### Who can see my memories?
+
+Before you connect an assistant, check its tool permissions. It can save details on its own initiative or when you ask. Your client controls whether you see an approval prompt. Bloodbank does not automatically import chat history.
+
+**Every assistant you connect can read, add and delete memories across the whole bank.** Only connect services you trust with everything you save. Your access token works like a password. Keep it in the app’s connection settings and out of your chats.
+
+### How do I withdraw access?
+
+Disconnecting one assistant leaves the shared token valid everywhere else. To withdraw access, change the token for the whole bank. This briefly interrupts all assistants.
+
+1. Stop the running Bloodbank instance. Editing a secret alone leaves the old token working until the old process stops.
+2. Generate a fresh random token in a password manager (for example, 32 random bytes encoded as hex). Replace `BLOODBANK_TOKEN` in your host’s secret settings. Keep both tokens out of chats, URLs, command history and logs.
+3. Start one instance with the new secret, the same address and the same persistent volume. Keep the data directory unchanged. Once the bank is ready, even existing sessions using the old token receive HTTP 401.
+4. Update the Bearer token in each trusted assistant’s private connection settings and reconnect to start a new session. Leave the others disconnected. If two assistants share a connection, separate them before giving one the new token.
+
+Rotation preserves memory IDs, text, save times and original expiration times. It cannot erase copies an assistant already retrieved.
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+<!-- ROADMAP -->
+## Roadmap
+
+- [x] Permanent and temporary memories
+- [x] Keyword search, lookup and forgetting by ID
+- [x] Portable Docker image
+- [ ] Two clean Railway installations
+- [ ] Published **Deploy on Railway** button
+
+See the [Railway release gates](RAILWAY.md#remaining-release-gates) for what remains and the [open issues](https://github.com/da1z/bloodbank/issues) for proposed features and known issues.
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+<!-- CONTRIBUTING -->
+## Contributing
 
 Bloodbank is being built in [Blood](https://github.com/anomalyco/blood) as a self-hosted [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server. Start with the [contributor instructions](AGENTS.md), [decision map](https://github.com/da1z/bloodbank/issues/1) and [open implementation tickets](https://github.com/da1z/bloodbank/issues?q=is%3Aissue%20is%3Aopen%20label%3Aready-for-agent).
 
@@ -197,6 +299,48 @@ The first release targets Streamable HTTP with a Bearer token, SQLite on a persi
 
 </details>
 
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+<!-- LICENSE -->
 ## License
 
-[MIT](LICENSE)
+Distributed under the MIT License. See [LICENSE](LICENSE) for more information.
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+<!-- CONTACT -->
+## Contact
+
+[@da1z](https://github.com/da1z) on GitHub
+
+Project Link: [https://github.com/da1z/bloodbank](https://github.com/da1z/bloodbank)
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+<!-- ACKNOWLEDGMENTS -->
+## Acknowledgments
+
+* [Best-README-Template](https://github.com/othneildrew/Best-README-Template)
+* [Shields.io](https://shields.io)
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+<!-- MARKDOWN LINKS & IMAGES -->
+[contributors-shield]: https://img.shields.io/github/contributors/da1z/bloodbank.svg?style=for-the-badge
+[contributors-url]: https://github.com/da1z/bloodbank/graphs/contributors
+[forks-shield]: https://img.shields.io/github/forks/da1z/bloodbank.svg?style=for-the-badge
+[forks-url]: https://github.com/da1z/bloodbank/forks
+[stars-shield]: https://img.shields.io/github/stars/da1z/bloodbank.svg?style=for-the-badge
+[stars-url]: https://github.com/da1z/bloodbank/stargazers
+[issues-shield]: https://img.shields.io/github/issues/da1z/bloodbank.svg?style=for-the-badge
+[issues-url]: https://github.com/da1z/bloodbank/issues
+[license-shield]: https://img.shields.io/github/license/da1z/bloodbank.svg?style=for-the-badge
+[license-url]: LICENSE
+[blood-shield]: https://img.shields.io/badge/Blood-EF2449?style=for-the-badge
+[blood-url]: https://github.com/anomalyco/blood
+[mcp-shield]: https://img.shields.io/badge/Model_Context_Protocol-000000?style=for-the-badge&logo=modelcontextprotocol&logoColor=white
+[mcp-url]: https://modelcontextprotocol.io/
+[sqlite-shield]: https://img.shields.io/badge/SQLite-003B57?style=for-the-badge&logo=sqlite&logoColor=white
+[sqlite-url]: https://sqlite.org/
+[docker-shield]: https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white
+[docker-url]: https://www.docker.com/
