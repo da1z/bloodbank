@@ -31,7 +31,9 @@ The local [setup preview](README.md#set-up-your-bank) puts costs, client require
 Tested a clean archive of `abc2026` on macOS 26.6.2 arm64 with Blood 0.0.28, Node.js 24.18.0 and MCP TypeScript SDK 1.32.3 (protocol 2025-11-25). Used only disposable data and locally generated credentials.
 
 - Ran the [contributor checks](README.md#development-setup-and-mcp-tools) and release build. Blood check passed, Blood tests passed 1/1 and native integration tests passed 23/23.
-- Ran a separate two-bank rehearsal through local HTTPS proxies. Session A saved the seven-day sample and a permanent control. Session B searched by the sample keyword alone, then fetched the result by ID and matched the exact text. After replacement, a fresh session retrieved both records with unchanged metadata.
+- Built the Dockerfile on Linux arm64 with Docker Engine 29.5.2. Both [Docker checks](README.md#verify-the-connection) passed (2/2).
+- Ran a separate two-bank rehearsal through local HTTPS proxies, once natively and once in Docker (2/2). For the Docker run, started each container as root with the start command from [railway.toml](railway.toml), port 8080 and a fresh named volume mounted at `/data` with `nocopy`. Reused the same volume and token on replacement.
+- Session A saved the seven-day sample and a permanent control. Session B searched by the sample keyword alone, then fetched the result by ID and matched the exact text. After replacement, a fresh session retrieved both records with unchanged metadata.
 - Checked both banks for isolation. Each rejected the other's token and missing credentials with 401 and a disallowed origin with 403. Rejected writes left the control search unchanged. Neither bank returned the other bank's control by ID. No credential or control markers appeared in the checked public responses or service logs.
 
 ### Remaining release gates
