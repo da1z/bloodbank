@@ -18,7 +18,7 @@ COPY *.blood ./
 RUN blood check && blood test && blood build --release -o /bloodbank
 
 FROM ubuntu:24.04
-RUN command -v setpriv && install -d -m 0700 -o 10001 -g 10001 /data
+RUN install -d -m 0700 -o 10001 -g 10001 /data
 COPY --from=build /bloodbank /usr/local/bin/bloodbank
 USER 10001:10001
 ENV BLOODBANK_BIND=0.0.0.0

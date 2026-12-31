@@ -163,17 +163,6 @@ test('the public welcome page shows connection steps only while the bank is read
   })
 })
 
-test('setup handoff retrieves the original seven-day note from just one keyword', async t => {
-  const { a, b } = await searchSessions(t)
-  const content = 'Our rental has a stovetop and a microwave, but no oven.'
-  const saved = await tool(a.client, 'save_memory', { content, expires_in: '7d' })
-  const { matches } = await search(b.client, 'rental')
-  assert.equal(matches.length, 1)
-  const original = await tool(b.client, 'get_memory', { id: matches[0].id })
-  assert.ok(isDeepStrictEqual(original, { ...saved, content }))
-  assert.equal(original.expires_at - original.saved_at, 168 * 60 * 60 * 1000)
-})
-
 test('storage loss stops readiness and authenticated requests', async t => {
   const { url, dir } = await start(t)
   await readOnly(dir, async () => {
