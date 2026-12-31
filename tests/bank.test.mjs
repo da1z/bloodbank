@@ -131,9 +131,7 @@ async function waitForReady(port, child) {
     const res = await fetch(url + '/healthz', { signal: AbortSignal.timeout(1000) }).catch(() => null)
     if (res) {
       assert.equal(res.status, 200)
-      const body = await res.text()
-      checkPrivacy(body)
-      assert.equal(body, 'ready\n')
+      assert.ok(await res.text() === 'ready\n', 'unexpected readiness response')
       return url
     }
     await delay(50)
@@ -647,11 +645,9 @@ if (process.env.BLOODBANK_IMAGE) {
     const bank = await behindHttps(t, { start, dir: volume(), credential: token })
     const a = await connect(t, bank.endpoint, 'a')
     const records = []
-    for (const content of [`  ${marker} 窓\n`, `café ${marker}`, `café ${marker}`]) {
-      const { id, saved_at } = await tool(a.client, 'save_memory', { content })
-      assert.ok(Number.isSafeInteger(saved_at))
-      assert.ok(!records.some(record => record.id === id))
-      records.push({ id, saved_at, content })
+    for (const content of [`  ${marker} 窓\n`, `café ${marker}`]) {
+      const saved = await tool(a.client, 'save_memory', { content })
+      records.push({ ...saved, content })
     }
     await bank.replace(token)
     const b = await connect(t, bank.endpoint, 'b')

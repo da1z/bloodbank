@@ -19,9 +19,7 @@ export function containers(t, checkPrivacy, waitForReady) {
     for (const id of running) {
       try { stop(id) } catch (error) { errors.push(error) }
     }
-    for (const name of volumes) {
-      try { docker(['volume', 'rm', name]) } catch (error) { errors.push(error) }
-    }
+    if (volumes.length) docker(['volume', 'rm', ...volumes])
     if (errors.length) throw new AggregateError(errors, 'Docker cleanup failed')
   })
 

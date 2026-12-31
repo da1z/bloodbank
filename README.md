@@ -58,16 +58,15 @@ For a local trial, run these commands in one shell with OpenSSL available. Keep 
 
 ```sh
 docker build -t bloodbank:local .
-docker volume create bloodbank-data
 export BLOODBANK_TOKEN="$(openssl rand -hex 32)"
 export BLOODBANK_HOST=localhost:8080
 start_bank() {
   docker run -d --name bloodbank -p 127.0.0.1:8080:8080 \
     -e BLOODBANK_TOKEN -e BLOODBANK_HOST -e PORT=8080 \
-    --mount type=volume,source=bloodbank-data,target=/data bloodbank:local
+    --mount type=volume,source=bloodbank-data,target=/data bloodbank:local &&
+    curl --retry 5 --retry-connrefused -fsS http://127.0.0.1:8080/healthz
 }
 start_bank
-curl --retry 5 --retry-connrefused -fsS http://127.0.0.1:8080/healthz
 ```
 
 Wait for `ready`. Use plain HTTP only for local testing. For remote access, terminate HTTPS at the host, forward to the private listener on `PORT`, preserve Host, Origin, Authorization and MCP headers, and disable credential and request body logging. Connect assistants to `https://<public-host>/mcp`.
@@ -79,7 +78,6 @@ To replace the application, build the new image under the same tag first. In the
 ```sh
 docker build -t bloodbank:local .
 docker stop bloodbank && docker rm bloodbank && start_bank
-curl --retry 5 --retry-connrefused -fsS http://127.0.0.1:8080/healthz
 ```
 
 Expect brief downtime between stopping the old container and readiness. Reinitialize each MCP session. A separate bank needs its own fresh volume, token, container name and host address.
