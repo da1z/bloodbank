@@ -310,6 +310,7 @@ test('advertised tools guide saving, recall and forgetting without an approval f
   for (const { name, description, inputSchema } of tools) {
     const [fields, ...phrases] = guidance[name]
     assert.deepEqual(Object.keys(inputSchema.properties).sort(), fields)
+    assert.deepEqual(inputSchema.required, [name === 'save_memory' ? 'content' : name === 'search_memories' ? 'query' : 'id'])
     assert.equal(inputSchema.additionalProperties, false)
     for (const phrase of phrases) assert.match(description, phrase, name)
   }
