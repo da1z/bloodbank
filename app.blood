@@ -1,6 +1,7 @@
 namespace bloodbank
 
 priv const HEALTH: u32 = 1
+priv const WELCOME: u32 = 5
 
 priv fn authorized(req: http.Request, token: str) -> bool {
     let .Some(supplied) = req.bearer() else { return false }
@@ -55,10 +56,12 @@ layer Bank(move storage: Storage, token: str, move server: mcp.http.Server, test
 
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/healthz", HEALTH)?
+        b.add(.Get, "/", WELCOME)?
         mcp.http.register_routes(mut b, "/mcp", 2, 3, 4)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
+        if req.route_id == WELCOME { return welcome(storage.ready()) }
         if req.route_id == HEALTH {
             if storage.ready() { return http.Response.text(200, "ready\n") }
             return http.Response.text(503, "unavailable\n")

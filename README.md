@@ -2,7 +2,7 @@
 
 Bloodbank is a private memory bank for your AI assistants. One assistant can save a useful detail so another can pick up where you left off.
 
-**Still in development.** The examples below show how Bloodbank will work. Connected agents can save permanent or temporary memories, search by keyword, and read or forget individual memories by ID. One-click installation is planned. [Follow progress on GitHub](https://github.com/da1z/bloodbank/issues?q=is%3Aissue%20is%3Aopen%20label%3Abloodbank-v1).
+**Still in development.** The examples below show how Bloodbank will work. Connected agents can save permanent or temporary memories, search by keyword, and read or forget individual memories by ID. [Preview the Railway setup](#set-up-your-bank). [Follow progress on GitHub](https://github.com/da1z/bloodbank/issues?q=is%3Aissue%20is%3Aopen%20label%3Abloodbank-v1).
 
 ## From planning a trip to making dinner
 
@@ -33,6 +33,37 @@ Before you connect an assistant, check its tool permissions. It can save details
 
 **Every assistant you connect can read, add and delete memories across the whole bank.** Only connect services you trust with everything you save. Your access token works like a password. Keep it in the app’s connection settings and out of your chats.
 
+## Set up your bank
+
+**The Railway button is waiting for a clean installation test.** This is a preview of the setup. Wait for the button before signing up for Bloodbank hosting.
+
+### Before you sign up
+
+- [Railway Hobby](https://docs.railway.com/pricing/plans) costs at least US$5 a month, including $5 of usage. Compute, network traffic and storage above that allowance cost extra.
+- Check that your assistant’s app lets you add a remote MCP server over HTTPS with Streamable HTTP, a private Bearer token and support for MCP version 2025-11-25. You need two independent sessions. One compatible app is enough. We haven’t verified this hosted setup in any chat app.
+- Every assistant you connect can read, save and delete memories throughout the bank. It may save details on its own initiative. Review the app’s tool permissions and approval prompts. Only connect assistants you trust with the whole bank.
+- A memory stays until forgotten unless you give it a lifetime. The clock starts when it’s saved. Reading it never extends the deadline. Forgetting or expiration stops future retrieval from the bank, but earlier copies can remain in chats, on disk or in backups.
+
+### Deploy and connect
+
+1. Once available, choose **Deploy on Railway** here. Sign in or create a Railway account. Choose your personal workspace, select Hobby and follow Railway’s billing prompts to add a payment method. Review the charges before confirming.
+2. Review the Bloodbank template. Expect one service with persistent storage and an automatically generated token. Leave the defaults in place and choose **Deploy**. Wait until the deployment is active.
+3. Select the Bloodbank service and open its public HTTPS domain under **Settings → Networking**. Wait for **Your bank is ready**. If the page is unavailable, check the deployment status and try again before connecting.
+4. In the app’s connection settings, add a remote MCP server using Streamable HTTP. Copy the HTTPS address through the domain and add `/mcp` at the end. For example, `https://bank.example.org/mcp` uses a sample domain.
+5. In Railway, select the Bloodbank service, open **Variables** and copy the generated value of `BLOODBANK_TOKEN`. Paste it only into the app’s private Bearer token field. Keep it out of chats, URLs and logs. Connect and look for four memory tools. Use the same settings for a second session if needed.
+
+### Try the handoff
+
+In the first session, ask your assistant to save a harmless note.
+
+> Save this exact note in Bloodbank for seven days. “Our rental has a stovetop and a microwave, but no oven.”
+
+Wait for the save to succeed. Open an independent session with no shared chat history. Give it just one search word, without the note or its ID.
+
+> Search Bloodbank for “rental” and read back the original note word for word.
+
+If the second session returns the same sentence, setup is complete.
+
 ## How do I withdraw access?
 
 Disconnecting one assistant leaves the shared token valid everywhere else. To withdraw access, change the token for the whole bank. This briefly interrupts all assistants.
@@ -43,12 +74,6 @@ Disconnecting one assistant leaves the shared token valid everywhere else. To wi
 4. Update the Bearer token in each trusted assistant’s private connection settings and reconnect to start a new session. Leave the others disconnected. If two assistants share a connection, separate them before giving one the new token.
 
 Rotation preserves memory IDs, text, save times and original expiration times. It cannot erase copies an assistant already retrieved.
-
-## How will I set it up?
-
-The plan is to offer a **Deploy on Railway** button. You’ll sign in to Railway, review the [hosting costs](https://docs.railway.com/pricing/plans) and create your private bank. Then you’ll enter its web address and access token in each compatible assistant’s settings.
-
-We’re looking at Claude, Grok Bot and ChatGPT. **None has been tested with Bloodbank yet.** Each app has different connection options. See the [compatibility notes](https://github.com/da1z/bloodbank/issues/3) for what we know so far.
 
 ## Run with Docker
 
@@ -99,6 +124,8 @@ blood check
 blood test
 blood build --release -o bloodbank
 ```
+
+See the [unpublished Railway template settings](RAILWAY.md) for release validation.
 
 ### Start a private bank
 

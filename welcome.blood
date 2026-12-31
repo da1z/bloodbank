@@ -1,0 +1,37 @@
+namespace bloodbank
+
+fn welcome(ready: bool) -> http.Response {
+    let content = if ready {
+        r#"<h1>Your bank is ready</h1>
+<p>Every connected assistant can read, save and delete memories across the whole bank. It can save details on its own. Check your app’s approval prompts before connecting.</p>
+<p>Memories stay until forgotten unless you set a lifetime. The deadline starts at save time and never moves. Removal cannot erase earlier copies in chats or backups.</p>
+<h2>Connect a trusted assistant</h2>
+<ol>
+<li>In your app’s connection settings, add a remote MCP server using Streamable HTTP.</li>
+<li>Copy this page’s HTTPS address up to the domain and append <code>/mcp</code>.</li>
+<li>In Railway, open your project, select Bloodbank and open <strong>Variables</strong>. Copy the value of <code>BLOODBANK_TOKEN</code>.</li>
+<li>Paste it only in the private Bearer token field. Keep it out of chats and URLs. Connect and check that four tools appear.</li>
+</ol>
+<p>Open two independent sessions and <a href="https://github.com/da1z/bloodbank#try-the-handoff">try the handoff</a>.</p>"#
+    } else {
+        r#"<h1>Your bank is unavailable</h1>
+<p>Wait before connecting. Refresh this page to check again. If this continues, check the deployment and volume in Railway.</p>"#
+    }
+    let head = r#"<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bloodbank</title>
+<style>
+body { margin: 5vh auto; padding: 0 1.25rem; max-width: 36rem; color: #272128; background: #fffcf8; font: 1.05rem/1.55 system-ui, sans-serif }
+header, a { color: #93213a; font-weight: 650 }
+h1, h2 { line-height: 1.2 }
+h2 { font-size: 1.25rem; margin-top: 2rem }
+li { margin-bottom: .6rem }
+</style>
+<header>Bloodbank</header><main>"#
+    http.Response {
+        status: if ready { 200 } else { 503 },
+        content_type: "text/html; charset=utf-8",
+        headers: "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n",
+        body: .Text("$head$content</main></html>"),
+    }
+}

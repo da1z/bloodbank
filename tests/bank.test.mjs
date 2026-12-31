@@ -139,6 +139,41 @@ async function waitForReady(port, child) {
   assert.fail('startup timed out')
 }
 
+test('the public welcome page shows connection steps only while the bank is ready', async t => {
+  const { dir, endpoint } = await behindHttps(t)
+  const { client } = await connect(t, endpoint, 'owner')
+  await tool(client, 'save_memory', { content: marker })
+  async function welcome(status) {
+    const res = await fetch(endpoint.origin)
+    assert.equal(res.status, status)
+    assert.match(res.headers.get('content-type'), /^text\/html/)
+    assert.equal(res.headers.get('cache-control'), 'no-store')
+    const page = await res.text()
+    checkPrivacy(JSON.stringify([...res.headers]) + page)
+    return page
+  }
+  const page = await welcome(200)
+  assert.match(page, /Your bank is ready/)
+  assert.match(page, /HTTPS.*\/mcp/)
+  assert.match(page, /Variables.*BLOODBANK_TOKEN/)
+  await readOnly(dir, async () => {
+    const unavailable = await welcome(503)
+    assert.match(unavailable, /unavailable/)
+    assert.doesNotMatch(unavailable, /is ready|BLOODBANK_TOKEN/)
+  })
+})
+
+test('setup handoff retrieves the original seven-day note from just one keyword', async t => {
+  const { a, b } = await searchSessions(t)
+  const content = 'Our rental has a stovetop and a microwave, but no oven.'
+  const saved = await tool(a.client, 'save_memory', { content, expires_in: '7d' })
+  const { matches } = await search(b.client, 'rental')
+  assert.equal(matches.length, 1)
+  const original = await tool(b.client, 'get_memory', { id: matches[0].id })
+  assert.ok(isDeepStrictEqual(original, { ...saved, content }))
+  assert.equal(original.expires_at - original.saved_at, 168 * 60 * 60 * 1000)
+})
+
 test('storage loss stops readiness and authenticated requests', async t => {
   const { url, dir } = await start(t)
   await readOnly(dir, async () => {
